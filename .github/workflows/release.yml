@@ -25,7 +25,7 @@ jobs:
 
       - name: Publicar projeto
         run: |
-          dotnet publish /PS3Backup.csproj `
+          dotnet publish ./PS3Backup.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
