@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="PS3Backup.csproj" />
+  <Project Path="PS3Backup.Tests/PS3Backup.Tests.csproj" />
+</Solution>
