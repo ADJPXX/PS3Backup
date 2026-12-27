@@ -1,8 +1,11 @@
-﻿using HtmlAgilityPack;
+﻿using System.Globalization;
+using System.Text.RegularExpressions;
+using HtmlAgilityPack;
 
 namespace PS3Backup;
 
-internal sealed record ItemWebMan(Uri Url, string Nome, bool Pasta);
+internal sealed record ItemWebMan(Uri Url, string Nome, bool Pasta,
+    long? Tamanho = null, DateTime? Modificado = null);
 
 internal static class WebManParser
 {
@@ -56,9 +59,42 @@ internal static class WebManParser
                 if (destino == raiz || destino == urlAtual)
                     continue;
 
-                yield return new ItemWebMan(destino, NomeLocal(destino), pasta);
+                var linha = coluna.ParentNode;
+                if (linha == null)
+                    continue;
+                yield return new ItemWebMan(destino, NomeLocal(destino), pasta,
+                    pasta ? null : LerTamanho(linha), pasta ? null : LerData(linha));
             }
         }
+    }
+
+    private static long? LerTamanho(HtmlNode linha)
+    {
+        // O webMAN arredonda KB/MB na tela. O title costuma trazer os bytes exatos.
+        // Apenas metadados são lidos aqui, nunca os href das colunas auxiliares.
+        var celula = linha.SelectSingleNode("./td[2]");
+        if (celula == null)
+            return null;
+
+        var titulo = celula.SelectSingleNode(".//*[@title]")?.GetAttributeValue("title", "");
+        var texto = celula.SelectSingleNode("./*[1]")?.InnerText ?? celula.InnerText;
+        foreach (var valor in new[] { titulo, texto, celula.InnerText })
+        {
+            if (string.IsNullOrWhiteSpace(valor))
+                continue;
+            var resultado = Regex.Match(HtmlEntity.DeEntitize(valor), @"^\s*([0-9]+(?:[,.][0-9]{3})*)\s+(?:[bB]|bytes)\b");
+            if (resultado.Success && long.TryParse(resultado.Groups[1].Value.Replace(",", "").Replace(".", ""),
+                    NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
+                return bytes;
+        }
+        return null;
+    }
+
+    private static DateTime? LerData(HtmlNode linha)
+    {
+        var texto = linha.SelectSingleNode("./td[3]")?.InnerText;
+        return DateTime.TryParseExact(texto?.Trim(), ["d-MMM-yyyy HH:mm", "d-MMM-yyyy HH:mm:ss"],
+            CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var data) ? data : null;
     }
 
     private static string LerHref(HtmlNode link) =>

@@ -44,7 +44,8 @@ public static class Program
         }
         finally
         {
-            Console.WriteLine($"\nResumo | {resumo.Arquivos} arquivo(s) baixado(s) | {resumo.Falhas} falha(s) | " +
+            Console.WriteLine($"\nResumo | {resumo.Arquivos} arquivo(s) baixado(s) | " +
+                              $"{resumo.Inalterados} inalterado(s) | {resumo.Falhas} falha(s) | " +
                               $"{resumo.Bytes:N0} bytes transferidos | Tempo decorrido: {tempo.Elapsed:hh\\:mm\\:ss\\.fff}");
         }
     }

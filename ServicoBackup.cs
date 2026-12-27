@@ -8,9 +8,13 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     IEnumerable<IPAddress>? candidatos = null)
 {
     private readonly HashSet<string> _pastasVisitadas = new(StringComparer.Ordinal);
+    private readonly IndiceBackup _indice = new(config.PastaRaiz);
 
     public async Task ExecutarAsync(CancellationToken cancelamento)
     {
+        if (_indice.TemRegistros)
+            cliente.IniciarIncremental();
+
         Console.WriteLine($"Verificando conexão com o PS3 em {config.EnderecoPS3}...");
         ConexaoPS3? conexao;
         try
@@ -45,8 +49,31 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 resumo.RegistrarFalha("Configuração", $"Não foi possível salvar o novo IP. {ex.Message}", aviso: true);
             }
         }
-        Console.WriteLine($"Destino: {config.PastaRaiz}");
+        Console.WriteLine($"Backup incremental em {config.PastaRaiz}");
+        try
+        {
+            await ExecutarCategoriasAsync(conexao, cancelamento);
+        }
+        catch (ConexaoInterrompidaException ex)
+        {
+            resumo.RegistrarFalha("Conexão", ex.Message);
+        }
+        finally
+        {
+            try
+            {
+                _indice.Salvar();
+            }
+            catch (Exception ex) when (FalhaDeItem(ex))
+            {
+                resumo.RegistrarFalha("Índice", $"Falha ao salvar .ps3backup.json. {ex.Message}");
+            }
+        }
+    }
 
+    private async Task ExecutarCategoriasAsync(ConexaoPS3 conexao, CancellationToken cancelamento)
+    {
+        var endereco = conexao.Endereco;
         foreach (var (categoria, pastaRemota) in new[] { ("Save", "savedata"), ("Trophy", "trophy") })
         {
             foreach (var perfil in config.Perfis)
@@ -62,11 +89,28 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             }
         }
 
-        var arquivos = config.ArquivosWebMan.Select(rota =>
+        var arquivos = new List<ItemWebMan>();
+        var configurados = config.ArquivosWebMan.Select(rota => new Uri(endereco, rota));
+        foreach (var grupo in configurados.GroupBy(url => new Uri(url, ".")))
         {
-            var url = new Uri(endereco, rota);
-            return new ItemWebMan(url, WebManParser.NomeLocal(url), false);
-        });
+            Console.WriteLine($"[WebMan] Verificando configurações em {grupo.Key.AbsolutePath}");
+            // Consulta a pasta uma vez, mas só permite baixar as rotas configuradas.
+            List<ItemWebMan> listagem = [];
+            try
+            {
+                var html = await cliente.LerPastaAsync(grupo.Key, cancelamento);
+                listagem = WebManParser.Listar(html, grupo.Key, grupo.Key).ToList();
+            }
+            catch (Exception ex) when (FalhaDeItem(ex))
+            {
+                Console.WriteLine($"[AVISO] [WebMan] Sem listagem de {grupo.Key.AbsolutePath}. " +
+                                  $"Os arquivos configurados serão baixados diretamente. {ex.Message}");
+            }
+            foreach (var url in grupo)
+                arquivos.Add(listagem.FirstOrDefault(item => !item.Pasta && item.Url == url)
+                    ?? new ItemWebMan(url, WebManParser.NomeLocal(url), false));
+        }
+
         await BaixarItensAsync("WebMan", new Uri(endereco, "/dev_hdd0/"),
             Path.Combine(config.PastaRaiz, "WebMan"), arquivos, cancelamento);
     }
@@ -127,11 +171,18 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 continue;
             }
 
-            Console.WriteLine($"[{categoria}] Baixando {caminho}");
             try
             {
-                var bytes = await cliente.BaixarArquivoAsync(item.Url, caminho, cancelamento);
+                if (await _indice.EstaAtualizadoAsync(item, caminho, cancelamento))
+                {
+                    resumo.RegistrarInalterado();
+                    continue;
+                }
+                Console.WriteLine($"[{categoria}] Baixando {caminho}");
+                var inicioCopia = DateTime.UtcNow;
+                var bytes = await cliente.BaixarArquivoAsync(item, caminho, cancelamento);
                 resumo.RegistrarDownload(bytes);
+                await _indice.RegistrarAsync(item, caminho, inicioCopia, cancelamento);
             }
             catch (Exception ex) when (FalhaDeItem(ex))
             {

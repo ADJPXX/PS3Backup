@@ -1,17 +1,29 @@
-﻿using System.Net;
+﻿using System.Diagnostics;
+using System.Net;
 
 namespace PS3Backup;
 
-internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
+internal sealed class ConexaoInterrompidaException(Exception causa)
+    : Exception("O webMAN parou de responder. Backup interrompido para preservar o console e as cópias concluídas.", causa);
+
+internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int intervaloListagemMs = 1500)
 {
     private int _intervaloMs = 200;
     private bool _conectado;
+    private int _falhasConsecutivas;
+    private readonly RitmoListagens _ritmo = new(intervaloListagemMs);
+    private long _fimUltimaResposta;
+
+    public void IniciarIncremental() => _ritmo.IniciarIncremental();
 
     public Task<string> LerPastaAsync(Uri url, CancellationToken cancelamento, bool descoberta = false) =>
         RequisitarAsync(url, (conteudo, token) => conteudo.ReadAsStringAsync(token), cancelamento, descoberta);
 
-    public Task<long> BaixarArquivoAsync(Uri url, string caminho, CancellationToken cancelamento) =>
-        RequisitarAsync(url, (conteudo, token) => GravarAsync(conteudo, caminho, token), cancelamento);
+    public Task<long> BaixarArquivoAsync(ItemWebMan item, string caminho, CancellationToken cancelamento)
+    {
+        _ritmo.DesativarAceleracao();
+        return RequisitarAsync(item.Url, (conteudo, token) => GravarAsync(conteudo, caminho, item.Tamanho, token), cancelamento);
+    }
 
     public Task<bool> TemConfiguracaoAsync(Uri url, CancellationToken cancelamento) =>
         RequisitarAsync(url, (conteudo, _) => Task.FromResult(
@@ -22,9 +34,15 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
         CancellationToken cancelamento, bool descoberta = false)
     {
         int tentativas = descoberta ? 1 : 2;
+        bool listagem = url.AbsolutePath.EndsWith('/');
         // O webMAN pode esgotar conexões mesmo com pedidos sequenciais de arquivos pequenos.
         if (!descoberta && _conectado)
-            await Task.Delay(_intervaloMs, cancelamento);
+        {
+            var espera = listagem
+                ? _ritmo.EsperaRestante(Stopwatch.GetElapsedTime(_fimUltimaResposta))
+                : TimeSpan.FromMilliseconds(_intervaloMs);
+            await Task.Delay((int)Math.Ceiling(espera.TotalMilliseconds), cancelamento);
+        }
 
         for (int tentativa = 1; ; tentativa++)
         {
@@ -33,10 +51,15 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
             limite.CancelAfter(descoberta ? TimeSpan.FromMilliseconds(350) : timeout);
             try
             {
+                var inicio = Stopwatch.GetTimestamp();
                 using var resposta = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, limite.Token);
                 if (resposta.StatusCode != HttpStatusCode.OK)
+                {
+                    if (!descoberta)
+                        _ritmo.DesativarAceleracao();
                     throw new HttpRequestException($"HTTP {(int)resposta.StatusCode} ({resposta.ReasonPhrase})",
                         null, resposta.StatusCode);
+                }
 
                 if (descoberta)
                 {
@@ -45,17 +68,26 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
                 }
 
                 var resultado = await ler(resposta.Content, limite.Token);
-                if (!descoberta)
-                    _conectado = true;
+                if (listagem && !descoberta)
+                    _ritmo.RegistrarResposta(Stopwatch.GetElapsedTime(inicio));
+                _conectado = true;
+                _falhasConsecutivas = 0;
                 return resultado;
             }
             catch (Exception ex) when (!cancelamento.IsCancellationRequested && Transitoria(ex))
             {
+                bool servidorOcupado = ex is HttpRequestException { StatusCode: not null };
+                if (!descoberta && (_conectado || servidorOcupado))
+                    _ritmo.Recuar();
                 var motivo = ex is OperationCanceledException
                     ? $"Tempo limite de {timeout.TotalSeconds} s excedido."
                     : ex.Message;
+                bool queda = _conectado && !descoberta &&
+                    ex is HttpIOException or HttpRequestException { StatusCode: null } or OperationCanceledException;
                 if (tentativa == tentativas)
                 {
+                    if (queda && ++_falhasConsecutivas >= 2)
+                        throw new ConexaoInterrompidaException(ex);
                     if (ex is OperationCanceledException)
                         throw new TimeoutException(motivo, ex);
                     throw;
@@ -63,14 +95,20 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
 
                 // Após queda de uma conexão ativa, deixa o servidor recuperar os recursos
                 // e reduz o ritmo pelo restante do backup. Não atrasa a descoberta inicial.
-                var pausa = TimeSpan.FromMilliseconds(500);
-                if (_conectado && ex is HttpIOException or HttpRequestException { StatusCode: null })
+                var pausa = (listagem && _conectado) || servidorOcupado
+                    ? _ritmo.EsperaRestante(TimeSpan.Zero)
+                    : TimeSpan.FromMilliseconds(500);
+                if (queda)
                 {
                     pausa = TimeSpan.FromSeconds(35);
                     _intervaloMs = Math.Min(800, _intervaloMs * 2);
                 }
                 Console.WriteLine($"[AVISO] {url.AbsolutePath} | {motivo} Nova tentativa em {pausa.TotalSeconds} s.");
                 await Task.Delay(pausa, cancelamento);
+            }
+            finally
+            {
+                _fimUltimaResposta = Stopwatch.GetTimestamp();
             }
         }
     }
@@ -83,7 +121,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
         _ => false
     };
 
-    private static async Task<long> GravarAsync(HttpContent conteudo, string caminho, CancellationToken token)
+    private static async Task<long> GravarAsync(HttpContent conteudo, string caminho, long? tamanho, CancellationToken token)
     {
         if (string.Equals(conteudo.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
             && Path.GetExtension(caminho).ToLowerInvariant() is not (".htm" or ".html"))
@@ -103,6 +141,8 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout)
                 bytes = destino.Length;
                 if (conteudo.Headers.ContentLength is long esperado && bytes != esperado)
                     throw new IOException($"Download incompleto ({bytes} de {esperado} bytes).");
+                if (tamanho.HasValue && bytes != tamanho)
+                    throw new InvalidDataException($"O tamanho baixado ({bytes}) difere da listagem ({tamanho}).");
             }
 
             token.ThrowIfCancellationRequested();

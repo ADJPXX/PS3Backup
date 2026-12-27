@@ -31,12 +31,13 @@ public sealed class ServicoBackupTests : IDisposable
             Trophy => Listagem("""<tr><td><a class="d" href="NPWR/">...</a></td></tr>"""),
             Trophy + "NPWR/" => Listagem("""<tr><td><a href="TROPUSR.DAT">...</a></td></tr>"""),
             Trophy + "NPWR/TROPUSR.DAT" => Arquivo("trofeu"),
+            "/dev_hdd0/tmp/" => Listagem(""),
             WebMan => Arquivo("wm"),
             _ => throw new InvalidOperationException(rota)
         });
 
         Assert.Equal([Save, Save + "Jogo/", Save + "Jogo/Dados/", Save + "Jogo/Dados/PARAM.SFO",
-            Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", WebMan], _pedidos);
+            Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", "/dev_hdd0/tmp/", WebMan], _pedidos);
         Assert.Equal(["Save", "Trophy", "WebMan"], _pasta.GetDirectories().Select(d => d.Name).Order());
         Assert.Equal("save", Ler("Save/Jogo/Dados/PARAM.SFO"));
         Assert.Equal("trofeu", Ler("Trophy/NPWR/TROPUSR.DAT"));
@@ -177,7 +178,7 @@ public sealed class ServicoBackupTests : IDisposable
             ArquivosWebMan = [WebMan]
         };
         var resumo = new ResumoBackup();
-        var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(config.TimeoutSegundos));
+        var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(config.TimeoutSegundos), intervaloListagemMs: 0);
         await new ServicoBackup(config, cliente, resumo).ExecutarAsync(CancellationToken.None);
         return resumo;
     }

@@ -38,7 +38,7 @@ public sealed class LocalizadorPS3Tests : IDisposable
         Assert.Equal(0, resumo.Falhas);
         Assert.Equal(original, File.ReadAllBytes(Arquivo));
         Assert.All(_pedidos, url => Assert.Equal(Antigo, url.Host));
-        Assert.Equal([Save, Save + "a.bin", Trophy, WebMan], _pedidos.Select(u => u.AbsolutePath));
+        Assert.Equal([Save, Save + "a.bin", Trophy, "/dev_hdd0/tmp/", WebMan], _pedidos.Select(u => u.AbsolutePath));
     }
 
     [Theory]
@@ -58,9 +58,9 @@ public sealed class LocalizadorPS3Tests : IDisposable
 
         Assert.Equal(0, resumo.Falhas);
         Assert.Equal(2, resumo.Arquivos);
-        Assert.Equal([Antigo, Antigo, "192.168.18.107", Novo, Novo, Novo, Novo], _pedidos.Select(u => u.Host));
+        Assert.Equal([Antigo, Antigo, "192.168.18.107", Novo, Novo, Novo, Novo, Novo], _pedidos.Select(u => u.Host));
         Assert.All(_pedidos, u => Assert.Equal(("http", 8080), (u.Scheme, u.Port)));
-        Assert.Equal([Save, Save + "a.bin", Trophy, WebMan], _pedidos.Where(u => u.Host == Novo).Select(u => u.AbsolutePath));
+        Assert.Equal([Save, Save + "a.bin", Trophy, "/dev_hdd0/tmp/", WebMan], _pedidos.Where(u => u.Host == Novo).Select(u => u.AbsolutePath));
         Assert.True(JsonNode.DeepEquals(esperado, JsonNode.Parse(File.ReadAllText(Arquivo))));
         Assert.Empty(_pasta.GetFiles("*.tmp"));
         Assert.Equal("save", File.ReadAllText(Path.Combine(_pasta.FullName, "backup/Save/a.bin")));
@@ -177,7 +177,7 @@ public sealed class LocalizadorPS3Tests : IDisposable
             _pedidos.Add(url);
             return responder(url);
         }));
-        var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(config.TimeoutSegundos));
+        var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(config.TimeoutSegundos), intervaloListagemMs: 0);
         var resumo = new ResumoBackup();
         IPAddress[] candidatos = [IPAddress.Parse("192.168.18.107"), IPAddress.Parse(Novo), IPAddress.Parse("192.168.18.109")];
         await new ServicoBackup(config, cliente, resumo, candidatos).ExecutarAsync(CancellationToken.None);
@@ -192,6 +192,7 @@ public sealed class LocalizadorPS3Tests : IDisposable
             Save => Texto($"<head>{head}</head><table id='files'><tr><td><a class='w' href='a.bin'>a</a></td></tr></table>"),
             Save + "a.bin" => Texto("save"),
             Trophy => Texto($"<head>{head}</head><table id='files'></table>"),
+            "/dev_hdd0/tmp/" => Texto("<table id='files'></table>"),
             WebMan => Texto("wm"),
             _ => throw new InvalidOperationException($"Rota inesperada {url}")
         };
