@@ -3,8 +3,55 @@ using Xunit;
 
 namespace PS3Backup.Tests;
 
-public class ConfiguracaoTests
+public sealed class ConfiguracaoTests : IDisposable
 {
+    private readonly DirectoryInfo _pasta = Directory.CreateTempSubdirectory("PS3BackupConfig-");
+    private string Arquivo => Path.Combine(_pasta.FullName, "appsettings.json");
+
+    [Fact]
+    public void CaminhoPadraoFicaAoLadoDoExecutavel()
+    {
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), Configuracao.CaminhoPadrao());
+    }
+
+    [Fact]
+    public void CriaConfiguracaoComOsPadroesQuandoOArquivoNaoExiste()
+    {
+        var config = Configuracao.Carregar(Arquivo);
+
+        Assert.Equal(Arquivo, config.Arquivo);
+        Assert.Equal(new Uri("http://192.168.18.106"), config.EnderecoPS3);
+        Assert.Equal(@"D:\Backups\PS3\", config.PastaRaiz);
+        Assert.Equal("00000006", Assert.Single(config.Perfis));
+        Assert.Equal(30, config.TimeoutSegundos);
+        Assert.Equal("/dev_hdd0/tmp/wm_config.bin", Assert.Single(config.ArquivosWebMan));
+        Assert.Equal(Arquivo, Assert.Single(_pasta.GetFiles()).FullName);
+    }
+
+    [Fact]
+    public void PreservaEnderecoDetectadoNoJsonGeradoAoCarregarNovamente()
+    {
+        var detectado = new Uri("http://192.168.18.108");
+        Configuracao.Carregar(Arquivo).SalvarEndereco(detectado);
+        var original = File.ReadAllBytes(Arquivo);
+
+        Assert.Equal(detectado, Configuracao.Carregar(Arquivo).EnderecoPS3);
+        Assert.Equal(original, File.ReadAllBytes(Arquivo));
+        Assert.Empty(_pasta.GetFiles("*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{")]
+    public void NaoSubstituiJsonExistenteMalformado(string conteudo)
+    {
+        File.WriteAllText(Arquivo, conteudo);
+
+        Assert.Throws<JsonException>(() => Configuracao.Carregar(Arquivo));
+        Assert.Equal(conteudo, File.ReadAllText(Arquivo));
+        Assert.Empty(_pasta.GetFiles("*.tmp"));
+    }
+
     [Theory]
     [InlineData("00000006", "/dev_hdd0/tmp/wm_config.bin", true)]
     [InlineData("00000006", "/shutdown.ps3", false)]
@@ -14,26 +61,20 @@ public class ConfiguracaoTests
     [InlineData("../teste", "/dev_hdd0/tmp/wm_config.bin", false)]
     public void ValidaOrigensAntesDeFazerRequisicoes(string perfil, string rota, bool valida)
     {
-        var arquivo = Path.GetTempFileName();
-        try
+        File.WriteAllText(Arquivo, JsonSerializer.Serialize(new
         {
-            File.WriteAllText(arquivo, JsonSerializer.Serialize(new
-            {
-                EnderecoPS3 = "http://192.168.18.106",
-                PastaRaiz = Path.GetTempPath(),
-                Perfis = new[] { perfil },
-                TimeoutSegundos = 30,
-                ArquivosWebMan = new[] { rota }
-            }));
+            EnderecoPS3 = "http://192.168.18.106",
+            PastaRaiz = Path.GetTempPath(),
+            Perfis = new[] { perfil },
+            TimeoutSegundos = 30,
+            ArquivosWebMan = new[] { rota }
+        }));
 
-            if (valida)
-                Assert.Equal(rota, Assert.Single(Configuracao.Carregar(arquivo).ArquivosWebMan));
-            else
-                Assert.Throws<InvalidDataException>(() => Configuracao.Carregar(arquivo));
-        }
-        finally
-        {
-            File.Delete(arquivo);
-        }
+        if (valida)
+            Assert.Equal(rota, Assert.Single(Configuracao.Carregar(Arquivo).ArquivosWebMan));
+        else
+            Assert.Throws<InvalidDataException>(() => Configuracao.Carregar(Arquivo));
     }
+
+    public void Dispose() => _pasta.Delete(recursive: true);
 }

@@ -1,10 +1,22 @@
 # PS3Backup
 
-Aplicativo de console em .NET 10 para copiar saves, troféus e configurações do webMAN MOD por HTTP.
+Aplicativo para Windows em .NET 10 que copia saves, troféus e configurações do webMAN MOD por HTTP.
 
 ## Uso
 
-Edite o arquivo `appsettings.json` na pasta do projeto e execute `dotnet run --project PS3Backup.csproj`. Para usar a versão distribuída, extraia todo o ZIP e edite o JSON ao lado de `PS3Backup.exe`. Se o IP configurado ficar indisponível, o aplicativo tenta localizar o webMAN na rede local e grava o endereço encontrado nesse mesmo JSON.
+Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Ele inicia o primeiro backup imediatamente e repete a cada 10 minutos enquanto estiver aberto. Para usar novamente após reiniciar o Windows, abra o executável.
+
+Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`.
+
+O intervalo é contado entre os inícios das cópias. Se uma cópia durar mais de 10 minutos, os horários vencidos são pulados. **Fazer backup agora** antecipa o próximo ciclo e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
+
+## Configuração e detecção do PS3
+
+O aplicativo cria `appsettings.json` ao lado do executável quando o arquivo está ausente. Os padrões são `D:\Backups\PS3\` para o destino, `00000006` para o perfil e 30 segundos para o timeout. Edite o JSON pelo menu da bandeja. As alterações entram em vigor no próximo ciclo. Um JSON inválido é preservado para correção.
+
+A cada ciclo, o aplicativo testa o último endereço salvo, inicialmente `http://192.168.18.106`. Se estiver indisponível, procura o webMAN na rede IPv4 local, confirma a resposta e salva o IP encontrado no mesmo JSON. Se o PS3 estiver desligado, mantém os backups e tenta novamente no próximo horário.
+
+Para uma execução avulsa pelo terminal, use `PS3Backup.exe --uma-vez` com a instância da bandeja encerrada. Durante o desenvolvimento, `dotnet run --project PS3Backup.csproj -- --uma-vez` usa o JSON ao lado do binário em `bin`. O `appsettings.json` do projeto é o modelo incorporado na compilação.
 
 ## Backup incremental
 

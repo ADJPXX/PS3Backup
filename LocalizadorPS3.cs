@@ -38,6 +38,8 @@ internal sealed class LocalizadorPS3(ClienteWebMan cliente)
     private async Task<ConexaoPS3?> VerificarAsync(Uri endereco, Configuracao config, bool descoberta,
         CancellationToken cancelamento)
     {
+        // O endereço gravado pode ter sido atribuído a outro dispositivo da LAN.
+        bool confirmarWebMan = descoberta || IPAddress.TryParse(endereco.Host, out var ip) && Privado(ip);
         try
         {
             foreach (var perfil in config.Perfis)
@@ -48,7 +50,7 @@ internal sealed class LocalizadorPS3(ClienteWebMan cliente)
                     try
                     {
                         var html = await cliente.LerPastaAsync(url, cancelamento, descoberta);
-                        var itens = WebManParser.Listar(html, url, url, confirmarWebMan: descoberta).ToList();
+                        var itens = WebManParser.Listar(html, url, url, confirmarWebMan).ToList();
                         return new ConexaoPS3(endereco, url, itens);
                     }
                     catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound ||

@@ -19,7 +19,7 @@ internal static class WebManParser
     public static IEnumerable<ItemWebMan> Listar(string html, Uri urlAtual, Uri raiz,
         bool confirmarWebMan = false)
     {
-        var documento = new HtmlDocument { OptionFixNestedTags = true };
+        var documento = new HtmlAgilityPack.HtmlDocument { OptionFixNestedTags = true };
         documento.LoadHtml(html);
 
         var baseHref = documento.DocumentNode.SelectSingleNode("//head//base[@href]");
@@ -43,6 +43,9 @@ internal static class WebManParser
             // Só a primeira célula pode fornecer arquivos, inclusive no formato sem classe "w".
             foreach (var link in coluna.Descendants("a").Where(a => a.Attributes["href"] != null))
             {
+                if (link.Ancestors("table").FirstOrDefault() != tabela)
+                    continue;
+
                 var href = LerHref(link);
                 if (href is "" or "." or ".." or "./" or "../" ||
                     HtmlEntity.DeEntitize(link.InnerText).Trim() is "." or ".." ||

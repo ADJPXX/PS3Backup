@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -6,29 +7,53 @@ namespace PS3Backup;
 
 public static class Program
 {
-    public static async Task<int> Main()
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        bool umaVez = args is ["--uma-vez"] or ["--once"];
+        if (umaVez)
+            AttachConsole(uint.MaxValue);
+
+        // O mesmo bloqueio cobre o modo de bandeja e as execuções avulsas.
+        using var instancia = new Mutex(false, @"Local\PS3Backup", out bool primeira);
+        if (!primeira)
+        {
+            if (umaVez)
+                Console.Error.WriteLine("O PS3Backup já está em execução. Use o ícone na bandeja.");
+            return 2;
+        }
+
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+        {
+            // O cliente aplica o limite por tentativa, inclusive durante a leitura do corpo.
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        if (umaVez)
+            return ExecutarUmaVezAsync(http).GetAwaiter().GetResult();
+
+        ApplicationConfiguration.Initialize();
+        using var bandeja = new Bandeja(http);
+        Application.Run(bandeja);
+        return 0;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(uint processo);
+
+    private static async Task<int> ExecutarUmaVezAsync(HttpClient http)
     {
         Console.OutputEncoding = Encoding.UTF8;
-        var tempo = Stopwatch.StartNew();
-        var resumo = new ResumoBackup();
         using var cancelamento = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, evento) =>
+        void Cancelar(object? remetente, ConsoleCancelEventArgs evento)
         {
             evento.Cancel = true;
             cancelamento.Cancel();
-        };
+        }
 
+        Console.CancelKeyPress += Cancelar;
         try
         {
-            var configuracao = Configuracao.Carregar(Configuracao.CaminhoPadrao());
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
-            {
-                // O cliente aplica o limite por tentativa, inclusive durante a leitura do corpo.
-                Timeout = Timeout.InfiniteTimeSpan
-            };
-            var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(configuracao.TimeoutSegundos));
-            var servico = new ServicoBackup(configuracao, cliente, resumo);
-            await servico.ExecutarAsync(cancelamento.Token);
+            var resumo = await ExecutarBackupAsync(http, Configuracao.CaminhoPadrao(), cancelamento.Token);
             return resumo.Falhas == 0 ? 0 : 1;
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
@@ -36,11 +61,29 @@ public static class Program
             Console.WriteLine("Backup cancelado.");
             return 130;
         }
+        finally
+        {
+            Console.CancelKeyPress -= Cancelar;
+        }
+    }
+
+    internal static async Task<ResumoBackup> ExecutarBackupAsync(HttpClient http, string arquivo,
+        CancellationToken cancelamento)
+    {
+        var tempo = Stopwatch.StartNew();
+        var resumo = new ResumoBackup();
+        try
+        {
+            // Recarrega o IP e o índice sem reaproveitar pastas visitadas no ciclo anterior.
+            var configuracao = Configuracao.Carregar(arquivo);
+            var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(configuracao.TimeoutSegundos));
+            var servico = new ServicoBackup(configuracao, cliente, resumo);
+            await servico.ExecutarAsync(cancelamento);
+        }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException
                                    or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             resumo.RegistrarFalha("Inicialização", ex.Message);
-            return 1;
         }
         finally
         {
@@ -48,5 +91,6 @@ public static class Program
                               $"{resumo.Inalterados} inalterado(s) | {resumo.Falhas} falha(s) | " +
                               $"{resumo.Bytes:N0} bytes transferidos | Tempo decorrido: {tempo.Elapsed:hh\\:mm\\:ss\\.fff}");
         }
+        return resumo;
     }
 }

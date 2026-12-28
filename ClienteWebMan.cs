@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 
 namespace PS3Backup;
 
@@ -17,7 +18,19 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     public void IniciarIncremental() => _ritmo.IniciarIncremental();
 
     public Task<string> LerPastaAsync(Uri url, CancellationToken cancelamento, bool descoberta = false) =>
-        RequisitarAsync(url, (conteudo, token) => conteudo.ReadAsStringAsync(token), cancelamento, descoberta);
+        RequisitarAsync(url, LerHtmlAsync, cancelamento, descoberta);
+
+    private static async Task<string> LerHtmlAsync(HttpContent conteudo, CancellationToken token)
+    {
+        try
+        {
+            return await conteudo.ReadAsStringAsync(token);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidDataException("Não foi possível decodificar a listagem do webMAN.", ex);
+        }
+    }
 
     public Task<long> BaixarArquivoAsync(ItemWebMan item, string caminho, CancellationToken cancelamento)
     {
@@ -117,7 +130,9 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     {
         HttpRequestException erro => erro.StatusCode is null or HttpStatusCode.RequestTimeout
             or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError,
-        IOException or OperationCanceledException => true,
+        // Uma falha de gravação local não se resolve baixando o mesmo arquivo outra vez.
+        HttpIOException or EndOfStreamException or IOException { InnerException: SocketException }
+            or OperationCanceledException => true,
         _ => false
     };
 
@@ -140,7 +155,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                 await origem.CopyToAsync(destino, token);
                 bytes = destino.Length;
                 if (conteudo.Headers.ContentLength is long esperado && bytes != esperado)
-                    throw new IOException($"Download incompleto ({bytes} de {esperado} bytes).");
+                    throw new EndOfStreamException($"Download incompleto ({bytes} de {esperado} bytes).");
                 if (tamanho.HasValue && bytes != tamanho)
                     throw new InvalidDataException($"O tamanho baixado ({bytes}) difere da listagem ({tamanho}).");
             }

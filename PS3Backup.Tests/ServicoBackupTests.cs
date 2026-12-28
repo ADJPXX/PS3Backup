@@ -125,10 +125,30 @@ public sealed class ServicoBackupTests : IDisposable
             });
 
             Assert.Equal((1, 1, 4L), (resumo.Arquivos, resumo.Falhas, resumo.Bytes));
+            Assert.Equal(1, _pedidos.Count(p => p == Save + "antigo.bin"));
         }
         Assert.Equal("anterior", Ler("Save/antigo.bin"));
         Assert.Equal("novo", Ler("WebMan/wm_config.bin"));
         Assert.Empty(_pasta.GetFiles("*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ContinuaAposListagemComCodificacaoInvalida()
+    {
+        var invalida = Listagem("");
+        invalida.Content.Headers.ContentType!.CharSet = "codificacao-inexistente";
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Listagem("""<tr><td><a class="d" href="ruim/">...</a></td></tr>"""),
+            Save + "ruim/" => invalida,
+            Trophy => Listagem("""<tr><td><a href="ok.dat">...</a></td></tr>"""),
+            "/dev_hdd0/tmp/" => Listagem(""),
+            _ => Arquivo("ok")
+        });
+
+        Assert.Equal(1, resumo.Falhas);
+        Assert.Equal("ok", Ler("Trophy/ok.dat"));
+        Assert.Equal("ok", Ler("WebMan/wm_config.bin"));
     }
 
     [Fact]

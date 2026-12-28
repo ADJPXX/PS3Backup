@@ -30,6 +30,36 @@ public sealed class LocalizadorPS3Tests : IDisposable
     }
 
     [Fact]
+    public async Task PrimeiroUsoDescobreOIpEReutilizaOJsonCriado()
+    {
+        var arquivo = Path.Combine(_pasta.FullName, "primeiro-uso.json");
+        var padrao = Configuracao.Carregar(arquivo);
+        Assert.Equal(Antigo, padrao.EnderecoPS3.Host);
+        // Redireciona apenas o destino para não tocar no backup real.
+        var json = JsonNode.Parse(File.ReadAllText(arquivo))!;
+        json["PastaRaiz"] = Path.Combine(_pasta.FullName, "destino");
+        File.WriteAllText(arquivo, json.ToJsonString());
+        using var http = new HttpClient(new Simulador(url =>
+        {
+            _pedidos.Add(url);
+            return url.Host == Novo ? RespostaPS3(url) : Texto("Outro dispositivo");
+        }));
+
+        for (int ciclo = 0; ciclo < 2; ciclo++)
+        {
+            _pedidos.Clear();
+            var config = Configuracao.Carregar(arquivo);
+            var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(10), intervaloListagemMs: 0);
+            var resumo = new ResumoBackup();
+            await new ServicoBackup(config, cliente, resumo, [IPAddress.Parse(Novo)])
+                .ExecutarAsync(CancellationToken.None);
+            Assert.Equal(0, resumo.Falhas);
+            Assert.Equal(ciclo == 0 ? Antigo : Novo, _pedidos[0].Host);
+            Assert.Equal(Novo, Configuracao.Carregar(arquivo).EnderecoPS3.Host);
+        }
+    }
+
+    [Fact]
     public async Task Ps3DisponivelNaoProcuraOutroEnderecoNemRegravaJson()
     {
         var original = File.ReadAllBytes(Arquivo);
@@ -69,6 +99,18 @@ public sealed class LocalizadorPS3Tests : IDisposable
         _pedidos.Clear();
         await ExecutarAsync(url => RespostaPS3(url));
         Assert.All(_pedidos, url => Assert.Equal(Novo, url.Host));
+    }
+
+    [Fact]
+    public async Task ProcuraNovoIpQuandoOutroDispositivoExibeTabelaGenericaNoIpSalvo()
+    {
+        var resumo = await ExecutarAsync(url => url.Host == Novo ? RespostaPS3(url)
+            : Texto("<table id='files'><tr><td><a href='engano.bin'>outro servidor</a></td></tr></table>"));
+
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(Novo, Configuracao.Carregar(Arquivo).EnderecoPS3.Host);
+        Assert.DoesNotContain(_pedidos, url => url.AbsolutePath.EndsWith("engano.bin"));
+        Assert.Equal("save", File.ReadAllText(Path.Combine(_pasta.FullName, "backup/Save/a.bin")));
     }
 
     [Fact]

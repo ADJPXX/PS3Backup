@@ -12,20 +12,19 @@ internal sealed class Configuracao
     public required string[] ArquivosWebMan { get; init; }
     public string Arquivo { get; private set; } = "";
 
-    public static string CaminhoPadrao()
-    {
-        // Com dotnet run, mantém a alteração no projeto mesmo após uma limpeza de bin.
-        var projeto = Directory.GetCurrentDirectory();
-        var bin = Path.Combine(projeto, "bin") + Path.DirectorySeparatorChar;
-        var pasta = AppContext.BaseDirectory.StartsWith(bin, StringComparison.OrdinalIgnoreCase)
-                    && File.Exists(Path.Combine(projeto, "PS3Backup.csproj"))
-            ? projeto
-            : AppContext.BaseDirectory;
-        return Path.Combine(pasta, "appsettings.json");
-    }
+    public static string CaminhoPadrao() => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
 
     public static Configuracao Carregar(string caminho)
     {
+        caminho = Path.GetFullPath(caminho);
+        if (!File.Exists(caminho))
+        {
+            using var modelo = typeof(Configuracao).Assembly.GetManifestResourceStream("PS3Backup.appsettings.json")
+                ?? throw new InvalidDataException("O executável não contém o modelo de appsettings.json.");
+            using var leitor = new StreamReader(modelo);
+            GravarJson(caminho, leitor.ReadToEnd(), sobrescrever: false);
+        }
+
         var config = JsonSerializer.Deserialize<Configuracao>(File.ReadAllText(caminho))
             ?? throw new InvalidDataException("O arquivo appsettings.json está vazio.");
 
@@ -52,7 +51,7 @@ internal sealed class Configuracao
                 !WebManParser.NoEscopo(raiz, url) || url.AbsolutePath.EndsWith('/')))
             throw new InvalidDataException("ArquivosWebMan deve conter caminhos de arquivos em /dev_hdd0/.");
 
-        config.Arquivo = Path.GetFullPath(caminho);
+        config.Arquivo = caminho;
         return config;
     }
 
@@ -65,12 +64,21 @@ internal sealed class Configuracao
             throw new InvalidDataException("O endereço no JSON mudou durante a busca. Alteração preservada.");
 
         json[nameof(EnderecoPS3)] = endereco.GetLeftPart(UriPartial.Authority);
-        var temporario = $"{Arquivo}.{Guid.NewGuid():N}.tmp";
+        var texto = json.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        GravarJson(Arquivo, texto + Environment.NewLine, sobrescrever: true);
+    }
+
+    private static void GravarJson(string caminho, string texto, bool sobrescrever)
+    {
+        var temporario = $"{caminho}.{Guid.NewGuid():N}.tmp";
         try
         {
-            var texto = json.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(temporario, texto + Environment.NewLine);
-            File.Move(temporario, Arquivo, overwrite: true);
+            File.WriteAllText(temporario, texto);
+            File.Move(temporario, caminho, overwrite: sobrescrever);
+        }
+        catch (IOException) when (!sobrescrever && File.Exists(caminho))
+        {
+            // Outra instância criou o arquivo primeiro. Carregar usará o conteúdo existente.
         }
         finally
         {

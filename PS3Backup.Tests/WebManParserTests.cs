@@ -48,6 +48,21 @@ public class WebManParserTests
     }
 
     [Fact]
+    public void IgnoraLinksDeTabelasInternasEPreservaLinksEmSpan()
+    {
+        const string html = """
+            <table id="files"><tr><td>
+              <span><a class="w cfg" href="arquivo.bin">...</a></span>
+              <table><tr><td><a class="d" href="outra/">outra</a></td>
+              <td><a href="auxiliar.bin">auxiliar</a></td></tr></table>
+            </td></tr></table>
+            """;
+
+        var item = Assert.Single(WebManParser.Listar(html, Raiz, Raiz));
+        Assert.Equal("arquivo.bin", item.Nome);
+    }
+
+    [Fact]
     public void BloqueiaComandosNaPrimeiraColunaComOuSemClasse()
     {
         string[] comandos = [
