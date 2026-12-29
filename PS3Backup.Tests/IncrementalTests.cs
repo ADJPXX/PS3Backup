@@ -161,6 +161,27 @@ public sealed class IncrementalTests : IDisposable
         ".versoes.json")))!["Pastas"]!.AsArray().Select(n => Path.Combine(Historico, n!.GetValue<string>())).ToArray();
 
     [Fact]
+    public async Task CriaGuiaParaJogoNovoERecriaSemBaixarNovamente()
+    {
+        var guia = Local("Jogo/COMO RESTAURAR.txt");
+        await ExecutarAsync("", _ => "aaaa");
+        Assert.False(Directory.Exists(Historico));
+
+        var novo = await ExecutarAsync(Jogo, _ => "aaaa", Linha("dados"));
+        Assert.Equal(0, novo.Falhas);
+        Assert.Contains(Save + "Jogo/", File.ReadAllText(guia));
+        var versao = Assert.Single(Versoes);
+        Assert.False(File.Exists(Path.Combine(versao, "COMO RESTAURAR.txt")));
+
+        File.Delete(guia);
+        var seguinte = await ExecutarAsync(Jogo, _ => "aaaa", Linha("dados"));
+        Assert.Equal(0, seguinte.Falhas);
+        Assert.Empty(_downloads);
+        Assert.Equal(versao, Assert.Single(Versoes));
+        Assert.Contains(Save + "Jogo/", File.ReadAllText(guia));
+    }
+
+    [Fact]
     public async Task PreservaUmaVersaoCompletaPorMudancaDeConteudo()
     {
         await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("icone"));
@@ -222,6 +243,8 @@ public sealed class IncrementalTests : IDisposable
         Assert.Equal(["15:05", "15:10", "15:15"], Versoes.Select(p => File.ReadAllText(Path.Combine(p, "dados"))));
         Assert.False(Directory.Exists(antes[0]));
         Assert.True(Directory.Exists(avulsa.FullName));
+        Assert.True(File.Exists(Local("Jogo/COMO RESTAURAR.txt")));
+        Assert.All(Versoes, p => Assert.False(File.Exists(Path.Combine(p, "COMO RESTAURAR.txt"))));
     }
 
     [Fact]
@@ -237,9 +260,32 @@ public sealed class IncrementalTests : IDisposable
         Assert.Empty(_downloads);
         Assert.Single(Versoes);
         Assert.Equal("bom!", LerJogo("dados"));
+        Assert.True(File.Exists(Local("Jogo/COMO RESTAURAR.txt")));
+        Assert.False(File.Exists(Path.Combine(Versoes[0], "COMO RESTAURAR.txt")));
 
         await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:31"));
         Assert.Equal(["bom!", "novo"], Versoes.Select(p => File.ReadAllText(Path.Combine(p, "dados"))));
+    }
+
+    [Fact]
+    public async Task AtualizaSaveLegadoComGuiaSemCopiarOTxtNemAlterarADataOriginal()
+    {
+        Directory.CreateDirectory(Historico);
+        var dados = Local("Jogo/dados");
+        File.WriteAllText(dados, "bom!");
+        File.SetLastWriteTime(dados, new DateTime(2025, 1, 16, 15, 5, 0));
+        GuiasRestauracao.Gravar(Historico,
+            GuiasRestauracao.Save(new Uri("http://ps3" + Save + "Jogo/"), "00000006"));
+
+        var resumo = await ExecutarAsync(Jogo, _ => "novo", Linha("dados"));
+
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(2, Versoes.Length);
+        Assert.Equal("2025-01-16_15-05-00-000", Path.GetFileName(Versoes[0]));
+        Assert.Equal("bom!", File.ReadAllText(Path.Combine(Versoes[0], "dados")));
+        Assert.Equal("novo", LerJogo("dados"));
+        Assert.True(File.Exists(Local("Jogo/COMO RESTAURAR.txt")));
+        Assert.All(Versoes, p => Assert.False(File.Exists(Path.Combine(p, "COMO RESTAURAR.txt"))));
     }
 
     [Fact]

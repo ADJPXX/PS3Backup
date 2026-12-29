@@ -109,7 +109,14 @@ internal sealed class HistoricoSave
             return;
 
         var migracao = _pasta + SufixoMigracao;
-        var nome = Directory.GetLastWriteTime(_pasta).ToString(Formato, CultureInfo.InvariantCulture);
+        var data = Directory.GetLastWriteTime(_pasta);
+        var guia = Path.Combine(_pasta, GuiasRestauracao.Nome);
+        // A inclusão do TXT muda a data da pasta antiga, mas não a dos arquivos do jogo.
+        if (GuiasRestauracao.EhGuiaDeSave(guia))
+            data = Directory.EnumerateFiles(_pasta)
+                .Where(c => !c.Equals(guia, StringComparison.OrdinalIgnoreCase))
+                .Select(File.GetLastWriteTime).DefaultIfEmpty(data).Max();
+        var nome = data.ToString(Formato, CultureInfo.InvariantCulture);
         if (Directory.Exists(migracao))
         {
             ExigirPastaNormal(migracao);

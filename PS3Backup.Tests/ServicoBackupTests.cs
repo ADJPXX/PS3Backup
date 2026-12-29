@@ -43,6 +43,15 @@ public sealed class ServicoBackupTests : IDisposable
         Assert.Equal("save", File.ReadAllText(Path.Combine(versao, "Dados", "PARAM.SFO")));
         Assert.Equal("trofeu", Ler("Trophy/NPWR/TROPUSR.DAT"));
         Assert.Equal("wm", Ler("WebMan/wm_config.bin"));
+        Assert.Equal(3, _pasta.GetFiles("COMO RESTAURAR.txt", SearchOption.AllDirectories).Length);
+        var guia = Ler("Save/Jogo/COMO RESTAURAR.txt");
+        Assert.Contains(Save + "Jogo/", guia);
+        Assert.Contains(@"PS3\SAVEDATA\Jogo\PARAM.SFO", guia);
+        Assert.Contains("FileZilla", guia);
+        Assert.Contains("WinSCP", guia);
+        Assert.False(File.Exists(Path.Combine(versao, "COMO RESTAURAR.txt")));
+        Assert.Contains(Trophy, Ler("Trophy/COMO RESTAURAR.txt"));
+        Assert.Contains(WebMan, Ler("WebMan/COMO RESTAURAR.txt"));
         Assert.Equal((3, 0, 12L), (resumo.Arquivos, resumo.Falhas, resumo.Bytes));
     }
 
@@ -57,6 +66,7 @@ public sealed class ServicoBackupTests : IDisposable
         {
             Assert.Equal($"/dev_hdd0/home/{id}/savedata/mesmo.bin", Ler($"Save/{id}/mesmo.bin"));
             Assert.Equal($"/dev_hdd0/home/{id}/trophy/mesmo.bin", Ler($"Trophy/{id}/mesmo.bin"));
+            Assert.Contains($@"Trophy\{id}\  ->  /dev_hdd0/home/{id}/trophy/", Ler("Trophy/COMO RESTAURAR.txt"));
         }
         Assert.Equal(WebMan, Ler("WebMan/wm_config.bin"));
         Assert.Equal(5, resumo.Arquivos);

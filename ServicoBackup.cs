@@ -91,6 +91,9 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             }
         }
 
+        GravarGuia(Path.Combine(config.PastaRaiz, "Trophy"),
+            () => GuiasRestauracao.Trofeus(endereco, config.Perfis));
+
         var arquivos = new List<ItemWebMan>();
         var configurados = config.ArquivosWebMan.Select(rota => new Uri(endereco, rota));
         foreach (var grupo in configurados.GroupBy(url => new Uri(url, ".")))
@@ -113,8 +116,10 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     ?? new ItemWebMan(url, WebManParser.NomeLocal(url), false));
         }
 
-        await BaixarItensAsync("WebMan", new Uri(endereco, "/dev_hdd0/"),
-            Path.Combine(config.PastaRaiz, "WebMan"), arquivos, cancelamento);
+        var pastaWebMan = Path.Combine(config.PastaRaiz, "WebMan");
+        await BaixarItensAsync("WebMan", new Uri(endereco, "/dev_hdd0/"), pastaWebMan, arquivos, cancelamento);
+        if (!arquivos.Any(item => item.Nome.Equals(GuiasRestauracao.Nome, StringComparison.OrdinalIgnoreCase)))
+            GravarGuia(pastaWebMan, () => GuiasRestauracao.WebMan(endereco, config.ArquivosWebMan));
     }
 
     private async Task BaixarPastaAsync(string categoria, Uri raiz, Uri url, string local,
@@ -186,7 +191,12 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                         var falhas = resumo.Falhas;
                         await BaixarPastaAsync(categoria, raiz, item.Url, jogo.Atual, cancelamento, save: jogo);
                         if (resumo.Falhas == falhas)
+                        {
                             await jogo.ConfirmarAsync(cliente, raiz, _indice, resumo, cancelamento);
+                            // O guia fica ao lado das versões, nunca nos dados de uma versão.
+                            if (jogo.Atual != caminho)
+                                GravarGuia(caminho, () => GuiasRestauracao.Save(item.Url, perfil));
+                        }
                     }
                     else
                         await BaixarPastaAsync(categoria, raiz, item.Url, caminho, cancelamento, save: save);
@@ -213,6 +223,20 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             {
                 RegistrarErro(categoria, item.Url, ex);
             }
+        }
+    }
+
+    private void GravarGuia(string pasta, Func<string> gerar)
+    {
+        if (!Directory.Exists(pasta))
+            return;
+        try
+        {
+            GuiasRestauracao.Gravar(pasta, gerar());
+        }
+        catch (Exception ex) when (FalhaDeItem(ex))
+        {
+            resumo.RegistrarFalha("Guia de restauração", $"{pasta} | {ex.Message}", aviso: true);
         }
     }
 

@@ -59,6 +59,10 @@ internal sealed class AtualizacaoSave(string pasta, string perfil) : IDisposable
 
         token.ThrowIfCancellationRequested();
         _historico.MigrarSeNecessario();
+        // Uma cópia anterior à rotação pode já ter recebido o guia no formato antigo.
+        var guia = Path.Combine(Atual, GuiasRestauracao.Nome);
+        if (Atual != pasta && !_arquivos.Contains(guia) && GuiasRestauracao.EhGuiaDeSave(guia))
+            File.Move(guia, Path.Combine(pasta, GuiasRestauracao.Nome));
         if (_mudou)
         {
             _historico.Publicar(_temporaria!);
@@ -88,8 +92,12 @@ internal sealed class AtualizacaoSave(string pasta, string perfil) : IDisposable
                 CompletarPasta(subpasta.FullName, caminho, token);
             }
             else if (!_arquivos.Contains(entrada.FullName))
+            {
+                if (origem == Atual && GuiasRestauracao.EhGuiaDeSave(entrada.FullName))
+                    continue;
                 throw new InvalidDataException($"Arquivo ausente na listagem do PS3: {entrada.Name}. " +
                     "As versões anteriores foram preservadas.");
+            }
             else if (!File.Exists(caminho))
                 File.Copy(entrada.FullName, caminho);
         }

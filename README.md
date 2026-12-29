@@ -31,6 +31,14 @@ O programa prepara os arquivos alterados em uma pasta temporária. Se só a data
 
 **Recuperação.** Escolha a pasta anterior ao travamento e copie todo o conteúdo para um local separado, sem misturar arquivos de versões diferentes. Para guardar indefinidamente uma versão que o jogo conseguiu abrir, copie-a para fora da árvore de backup. A verificação de integridade da transferência não garante que o jogo carregue o save. Três gravações corrompidas diferentes podem substituir as três boas na rotação.
 
+## Guias de restauração
+
+O PS3Backup gera arquivos \`COMO RESTAURAR.txt\` em português. Abra **Abrir pasta de saves** na bandeja e entre na pasta do jogo. O guia fica ao lado das versões datadas e indica o perfil, o nome original da pasta, o destino no PS3 e os procedimentos por pendrive ou rede com FileZilla Client e WinSCP. Com mais de um perfil, escolha primeiro a pasta do usuário.
+
+Na verificação completa, o programa também atualiza os guias em \`Trophy\` e \`WebMan\`. O primeiro diferencia a sincronização pela PSN da recuperação local e relaciona os perfis. O segundo informa o destino de cada arquivo de configuração. Os guias usam o último endereço conhecido do console. Confirme a porta e as credenciais FTP no webMAN.
+
+Encerre o PS3Backup antes de restaurar e guarde a cópia atual em outro local. Nunca transfira os guias, os arquivos de controle do programa ou a pasta de data para o PS3. A restauração é manual. O aplicativo continua acessando o console apenas para leitura por HTTP.
+
 ## Configuração e detecção do PS3
 
 O aplicativo cria `appsettings.json` ao lado do executável quando o arquivo está ausente. Os padrões são `D:\Backups\PS3\` para o destino, `00000006` para o perfil e 30 segundos para o timeout. Edite o JSON pelo menu da bandeja. As alterações entram em vigor no próximo ciclo. Um JSON inválido é preservado para correção.
