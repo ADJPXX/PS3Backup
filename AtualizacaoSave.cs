@@ -3,39 +3,41 @@
 namespace PS3Backup;
 
 // Uma transação por pasta de jogo. Só os arquivos novos ou divergentes vêm do PS3.
-internal sealed class AtualizacaoSave(string pasta, string perfil) : IDisposable
+internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQuarentena) : IDisposable
 {
+    private readonly List<(ItemWebMan Item, string Local)> _pendentes = [];
     private readonly List<(ItemWebMan Item, string Local, DateTime Inicio)> _recebidos = [];
     private readonly HistoricoSave _historico = new(pasta, perfil);
     private readonly List<(Uri Url, List<ItemWebMan> Itens)> _listagens = [];
-    private readonly HashSet<string> _arquivos = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ItemWebMan> _arquivos = new(StringComparer.OrdinalIgnoreCase);
     private string? _temporaria;
     private bool _mudou;
 
     public string Atual => _historico.Atual;
+    public bool TemCopia => _historico.TemCopia;
 
     public void RegistrarListagem(Uri url, string local, List<ItemWebMan> itens)
     {
         _listagens.Add((url, itens));
         foreach (var item in itens.Where(i => !i.Pasta))
-            _arquivos.Add(Path.Combine(local, item.Nome));
+            _arquivos.TryAdd(Path.Combine(local, item.Nome), item);
     }
 
-    public async Task<long> ReceberAsync(ClienteWebMan cliente, ItemWebMan item, string local, CancellationToken token)
+    public void Planejar(ItemWebMan item, string local) => _pendentes.Add((item, local));
+
+    private async Task<long> ReceberAsync(ClienteWebMan cliente, ItemWebMan item, string local, CancellationToken token)
     {
         _temporaria ??= Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(pasta)!,
             $".{Guid.NewGuid():N}.tmp")).FullName;
         var relativo = Path.GetRelativePath(Atual, local);
-        var destino = Path.Combine(_temporaria, relativo);
+        var destino = Path.Combine(_temporaria, "Dados", relativo);
         Directory.CreateDirectory(Path.GetDirectoryName(destino)!);
         var inicio = DateTime.UtcNow;
         var bytes = await cliente.BaixarArquivoAsync(item, destino, token);
         var anterior = new FileInfo(local);
-        if (bytes == 0 && anterior.Exists && anterior.Length != 0)
-            throw new InvalidDataException($"O arquivo {item.Nome} ficou vazio. Save anterior preservado.");
-
         if (!_mudou)
-            _mudou = !anterior.Exists || anterior.Length != bytes || !await MesmoConteudoAsync(local, destino, token);
+            _mudou = !TemCopia || !anterior.Exists || anterior.Length != bytes ||
+                     !await MesmoConteudoAsync(local, destino, token);
         _recebidos.Add((item, relativo, inicio));
         return bytes;
     }
@@ -43,30 +45,56 @@ internal sealed class AtualizacaoSave(string pasta, string perfil) : IDisposable
     public async Task ConfirmarAsync(ClienteWebMan cliente, Uri raiz, IndiceBackup indice,
         ResumoBackup resumo, CancellationToken token)
     {
-        if (_mudou && Directory.Exists(Atual))
+        if (_arquivos.Count == 0 && !TemCopia)
+            return;
+        if (!_arquivos.TryGetValue(Path.Combine(Atual, "PARAM.SFO"), out var sfo))
+            throw new InvalidDataException("PARAM.SFO ausente na listagem do save.");
+        if (sfo.Tamanho is < 20 or > 1024 * 1024)
+            throw new InvalidDataException("A listagem indica um tamanho inválido para PARAM.SFO.");
+        if (TemCopia)
+            CompletarPasta(Atual, null, token);
+
+        List<string> suspeitas = [];
+        if (_pendentes.Count > 0)
         {
-            // Só repete a listagem do save que mudou, respeitando as pausas do cliente.
-            foreach (var (url, itens) in _listagens)
+            if (await LocalizarQuarentenaAsync(token) is { } isolado)
             {
-                var html = await cliente.LerPastaAsync(url, token);
-                var depois = WebManParser.Listar(html, url, raiz);
-                if (!itens.OrderBy(i => i.Url.AbsoluteUri).SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri)))
-                    throw new InvalidDataException($"O save mudou durante a cópia de {url.AbsolutePath}. " +
-                        "Aguardando a próxima verificação.");
+                resumo.RegistrarQuarentena(isolado, nova: false);
+                return;
             }
-            CompletarPasta(Atual, _temporaria!, token);
+            await cliente.AguardarGravacaoAsync(token);
+            await ConferirListagensAsync(cliente, raiz, token);
+            foreach (var (item, local) in _pendentes)
+            {
+                Console.WriteLine($"[Save] Baixando {item.Url.AbsolutePath}");
+                resumo.RegistrarDownload(await ReceberAsync(cliente, item, local, token));
+            }
+            if (_mudou)
+            {
+                await ConferirListagensAsync(cliente, raiz, token);
+                var dados = Path.Combine(_temporaria!, "Dados");
+                if (TemCopia)
+                    CompletarPasta(Atual, dados, token);
+                suspeitas = ValidadorSave.Verificar(dados, _historico.Versoes, token);
+            }
         }
 
         token.ThrowIfCancellationRequested();
+        var origem = Atual;
+        bool guiaRemoto = _arquivos.ContainsKey(Path.Combine(origem, GuiasRestauracao.Nome));
         _historico.MigrarSeNecessario();
         // Uma cópia anterior à rotação pode já ter recebido o guia no formato antigo.
         var guia = Path.Combine(Atual, GuiasRestauracao.Nome);
-        if (Atual != pasta && !_arquivos.Contains(guia) && GuiasRestauracao.EhGuiaDeSave(guia))
+        if (Atual != pasta && !guiaRemoto && GuiasRestauracao.EhGuiaDeSave(guia))
             File.Move(guia, Path.Combine(pasta, GuiasRestauracao.Nome));
+        if (suspeitas.Count > 0)
+        {
+            await IsolarAsync(origem, suspeitas, resumo, token);
+            return;
+        }
         if (_mudou)
         {
-            _historico.Publicar(_temporaria!);
-            _temporaria = null;
+            _historico.Publicar(Path.Combine(_temporaria!, "Dados"));
             resumo.RegistrarVersao();
         }
 
@@ -76,8 +104,108 @@ internal sealed class AtualizacaoSave(string pasta, string perfil) : IDisposable
         _historico.AplicarLimite();
     }
 
-    // Evita combinar uma gravação parcial com componentes de outra versão.
-    private void CompletarPasta(string origem, string destino, CancellationToken token)
+    private async Task ConferirListagensAsync(ClienteWebMan cliente, Uri raiz, CancellationToken token)
+    {
+        foreach (var (url, itens) in _listagens)
+        {
+            var html = await cliente.LerPastaAsync(url, token);
+            var depois = WebManParser.Listar(html, url, raiz);
+            if (!itens.OrderBy(i => i.Url.AbsoluteUri).SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri)))
+                throw new InvalidDataException($"O jogo ainda está gravando em {url.AbsolutePath}. " +
+                    "Aguardando a próxima verificação.");
+        }
+    }
+
+    // O índice da quarentena é independente do índice das versões aprovadas.
+    private async Task<string?> LocalizarQuarentenaAsync(CancellationToken token)
+    {
+        try
+        {
+            var quarentena = _historico.AbrirQuarentena(limiteQuarentena);
+            if (!quarentena.TemCopia)
+                return null;
+            var indice = new IndiceBackup(quarentena.Atual);
+            if (indice.Quantidade != _arquivos.Count)
+                return null;
+            foreach (var (local, item) in _arquivos)
+            {
+                var isolado = Path.Combine(quarentena.Atual, "Dados", Path.GetRelativePath(Atual, local));
+                if (!await indice.EstaAtualizadoAsync(item, isolado, token))
+                    return null;
+            }
+            return quarentena.Atual;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"[AVISO] Não foi possível consultar a quarentena de {pasta}. {ex.Message}");
+            return null;
+        }
+    }
+
+    private async Task IsolarAsync(string origem, List<string> motivos, ResumoBackup resumo, CancellationToken token)
+    {
+        var quarentena = _historico.AbrirQuarentena(limiteQuarentena);
+        // Sem datas confiáveis, a leitura é necessária. Não rotacione duas vezes os mesmos bytes.
+        if (quarentena.TemCopia && await MesmoSaveAsync(origem, quarentena.Atual, token))
+        {
+            await RegistrarQuarentenaAsync(origem, quarentena.Atual, token);
+            resumo.RegistrarQuarentena(quarentena.Atual, nova: false);
+            return;
+        }
+        await RegistrarQuarentenaAsync(origem, _temporaria!, token);
+        var diagnostico = $"""
+            PS3Backup | Cópia suspeita em quarentena
+            Jogo     {Path.GetFileName(pasta)}
+            Perfil   {perfil}
+            Data     {DateTime.Now:yyyy-MM-dd HH:mm:ss}
+
+            {string.Join(Environment.NewLine, motivos)}
+
+            Os arquivos estão em Dados. A rotação das versões aprovadas foi preservada.
+            O alerta não comprova corrupção. Prefira uma versão que o jogo já carregou.
+            Consulte COMO RESTAURAR.txt na pasta do jogo. Não envie este relatório ao PS3.
+            """;
+        File.WriteAllText(Path.Combine(_temporaria!, "DIAGNOSTICO.txt"), diagnostico);
+        token.ThrowIfCancellationRequested();
+        quarentena.Publicar(_temporaria!);
+        _temporaria = null;
+        resumo.RegistrarQuarentena(quarentena.Atual, nova: true);
+        quarentena.AplicarLimite();
+    }
+
+    private async Task RegistrarQuarentenaAsync(string origem, string destino, CancellationToken token)
+    {
+        var indice = new IndiceBackup(destino);
+        var inicio = _recebidos[0].Inicio;
+        foreach (var (local, item) in _arquivos)
+        {
+            var relativo = Path.GetRelativePath(origem, local);
+            await indice.RegistrarAsync(item, Path.Combine(destino, "Dados", relativo), inicio, token);
+        }
+        indice.Salvar();
+    }
+
+    private async Task<bool> MesmoSaveAsync(string origem, string isolado, CancellationToken token)
+    {
+        var dados = Path.Combine(isolado, "Dados");
+        if (!Directory.Exists(dados))
+            return false;
+        var opcoes = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        if (Directory.EnumerateFiles(dados, "*", opcoes).Count() != _arquivos.Count)
+            return false;
+        foreach (var local in _arquivos.Keys)
+        {
+            var relativo = Path.GetRelativePath(origem, local);
+            var anterior = Path.Combine(dados, relativo);
+            if (!File.Exists(anterior) ||
+                !await MesmoConteudoAsync(anterior, Path.Combine(_temporaria!, "Dados", relativo), token))
+                return false;
+        }
+        return true;
+    }
+
+    // Sem destino, só confere se algum componente desapareceu da listagem.
+    private void CompletarPasta(string origem, string? destino, CancellationToken token)
     {
         foreach (var entrada in new DirectoryInfo(origem).EnumerateFileSystemInfos())
         {
@@ -85,20 +213,23 @@ internal sealed class AtualizacaoSave(string pasta, string perfil) : IDisposable
             if (entrada.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException($"Link local inesperado em {entrada.FullName}.");
 
-            var caminho = Path.Combine(destino, entrada.Name);
+            var caminho = destino == null ? null : Path.Combine(destino, entrada.Name);
             if (entrada is DirectoryInfo subpasta)
             {
-                Directory.CreateDirectory(caminho);
+                if (caminho != null)
+                    Directory.CreateDirectory(caminho);
                 CompletarPasta(subpasta.FullName, caminho, token);
             }
-            else if (!_arquivos.Contains(entrada.FullName))
+            else if (!_arquivos.TryGetValue(entrada.FullName, out var item))
             {
                 if (origem == Atual && GuiasRestauracao.EhGuiaDeSave(entrada.FullName))
                     continue;
                 throw new InvalidDataException($"Arquivo ausente na listagem do PS3: {entrada.Name}. " +
                     "As versões anteriores foram preservadas.");
             }
-            else if (!File.Exists(caminho))
+            else if (item.Tamanho == 0 && entrada is FileInfo { Length: > 0 })
+                throw new InvalidDataException($"O arquivo {entrada.Name} ficou vazio.");
+            else if (caminho != null && !File.Exists(caminho))
                 File.Copy(entrada.FullName, caminho);
         }
     }

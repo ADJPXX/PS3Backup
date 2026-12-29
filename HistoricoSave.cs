@@ -6,25 +6,41 @@ namespace PS3Backup;
 // Só as pastas registradas para este perfil e jogo participam da rotação.
 internal sealed class HistoricoSave
 {
-    private const int Limite = 3;
+    internal const string Quarentena = "Quarentena";
+    internal const string Protegido = "Protegido";
     private const string Formato = "yyyy-MM-dd_HH-mm-ss-fff";
     private const string Controle = ".versoes.json";
     internal const string SufixoMigracao = ".migracao-ps3backup";
-    private sealed record Registro(string Perfil, string Jogo, List<string> Pastas);
+    private sealed record Registro(string Perfil, string Jogo, List<string> Pastas, string? Grupo = null);
 
     private readonly string _pasta;
     private readonly string _perfil;
+    private readonly string _jogo;
+    private readonly string? _grupo;
+    private readonly int _limite;
     private readonly List<string> _versoes;
     private readonly bool _legado;
     public string Atual => _versoes.Count == 0 ? _pasta : Path.Combine(_pasta, _versoes[^1]);
+    public bool TemCopia => _legado || _versoes.Count > 0;
+    public IEnumerable<string> Versoes => _legado && _versoes.Count == 0
+        ? [_pasta] : _versoes.Select(nome => Path.Combine(_pasta, nome));
 
-    public HistoricoSave(string pasta, string perfil)
+    public HistoricoSave AbrirQuarentena(int limite) => new(_pasta, _perfil, Quarentena, limite);
+    public HistoricoSave AbrirProtegido() => new(_pasta, _perfil, Protegido, 1);
+
+    public HistoricoSave(string pasta, string perfil) : this(pasta, perfil, null, 3) { }
+
+    private HistoricoSave(string jogo, string perfil, string? grupo, int limite)
     {
+        var pasta = grupo == null ? jogo : Path.Combine(jogo, grupo);
         _pasta = pasta;
         _perfil = perfil;
+        _grupo = grupo;
+        _jogo = Path.GetFileName(jogo);
+        _limite = limite;
         var migracao = pasta + SufixoMigracao;
         // Recupera uma eventual interrupção entre as duas renomeações da migração.
-        if (!Directory.Exists(pasta) && Directory.Exists(migracao))
+        if (grupo == null && !Directory.Exists(pasta) && Directory.Exists(migracao))
         {
             ExigirPastaNormal(migracao);
             var pendentes = Ler(migracao);
@@ -42,7 +58,7 @@ internal sealed class HistoricoSave
         {
             _versoes = Ler(pasta);
             // Uma interrupção após excluir a quarta pasta pode deixar a lista antiga.
-            if (_versoes.Count > Limite && !Directory.Exists(Path.Combine(pasta, _versoes[0])))
+            if (_versoes.Count > _limite && !Directory.Exists(Path.Combine(pasta, _versoes[0])))
             {
                 foreach (var restante in _versoes.Skip(1))
                     ExigirPastaNormal(Path.Combine(pasta, restante));
@@ -56,13 +72,25 @@ internal sealed class HistoricoSave
 
         if (Directory.EnumerateDirectories(pasta).Any(d => NomeValido(Path.GetFileName(d))))
             throw new InvalidDataException($"Histórico sem {Controle} em {pasta}. Cópias preservadas.");
-        _legado = Directory.EnumerateFileSystemEntries(pasta).Any();
+        if (grupo != null)
+        {
+            if (Directory.EnumerateFileSystemEntries(pasta).Any())
+                throw new InvalidDataException($"Pasta sem controle do PS3Backup em {pasta}. Conteúdo preservado.");
+            return;
+        }
+
+        // A primeira versão de um jogo pode ter ido direto para a quarentena.
+        _legado = Directory.EnumerateFileSystemEntries(pasta).Any(c =>
+            Path.GetFileName(c) is not (Quarentena or Protegido) && !GuiasRestauracao.EhGuiaDeSave(c));
+        if (_legado && (Directory.Exists(Path.Combine(pasta, Quarentena)) ||
+                        Directory.Exists(Path.Combine(pasta, Protegido))))
+            throw new InvalidDataException($"Não foi possível identificar o histórico em {pasta}. Cópias preservadas.");
     }
 
     private static bool NomeValido(string nome) =>
         DateTime.TryParseExact(nome, Formato, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
-    private static void ExigirPastaNormal(string caminho)
+    internal static void ExigirPastaNormal(string caminho)
     {
         var atributos = File.GetAttributes(caminho);
         if (!atributos.HasFlag(FileAttributes.Directory) || atributos.HasFlag(FileAttributes.ReparsePoint))
@@ -75,7 +103,7 @@ internal sealed class HistoricoSave
         try
         {
             var registro = JsonSerializer.Deserialize<Registro>(File.ReadAllText(arquivo));
-            if (registro == null || registro.Perfil != _perfil || registro.Jogo != Path.GetFileName(_pasta)
+            if (registro == null || registro.Perfil != _perfil || registro.Jogo != _jogo || registro.Grupo != _grupo
                 || registro.Pastas is not { Count: > 0 } pastas || pastas.Any(nome => !NomeValido(nome))
                 || pastas.Distinct().Count() != pastas.Count)
                 throw new InvalidDataException($"Histórico inválido ou de outro perfil em {arquivo}.");
@@ -93,7 +121,7 @@ internal sealed class HistoricoSave
         var temporario = $"{arquivo}.{Guid.NewGuid():N}.tmp";
         try
         {
-            var registro = new Registro(_perfil, Path.GetFileName(_pasta), pastas);
+            var registro = new Registro(_perfil, _jogo, pastas, _grupo);
             File.WriteAllText(temporario, JsonSerializer.Serialize(registro));
             File.Move(temporario, arquivo, overwrite: true);
         }
@@ -153,16 +181,21 @@ internal sealed class HistoricoSave
         Console.WriteLine($"[Save] Cópia anterior organizada em {Atual}");
     }
 
-    public void Publicar(string temporaria)
+    public void Publicar(string temporaria, string? dataOriginal = null)
     {
         Directory.CreateDirectory(_pasta);
+        ExigirPastaNormal(_pasta);
         var data = DateTime.Now;
-        string nome;
-        do
+        var nome = dataOriginal;
+        if (nome != null && !NomeValido(nome))
+            throw new InvalidDataException("Nome de versão inválido.");
+        while (nome == null)
         {
-            nome = data.ToString(Formato, CultureInfo.InvariantCulture);
+            var candidata = data.ToString(Formato, CultureInfo.InvariantCulture);
             data = data.AddMilliseconds(1);
-        } while (Directory.Exists(Path.Combine(_pasta, nome)));
+            if (!Directory.Exists(Path.Combine(_pasta, candidata)))
+                nome = candidata;
+        }
 
         var destino = Path.Combine(_pasta, nome);
         Directory.Move(temporaria, destino);
@@ -181,11 +214,11 @@ internal sealed class HistoricoSave
 
     public void AplicarLimite()
     {
-        while (_versoes.Count > Limite)
+        while (_versoes.Count > _limite)
         {
             var maisAntiga = Path.Combine(_pasta, _versoes[0]);
             ExigirPastaNormal(_pasta);
-            foreach (var recente in _versoes.TakeLast(Limite))
+            foreach (var recente in _versoes.TakeLast(_limite))
                 ExigirPastaNormal(Path.Combine(_pasta, recente));
             ExigirPastaNormal(maisAntiga);
             Directory.Delete(maisAntiga, recursive: true);

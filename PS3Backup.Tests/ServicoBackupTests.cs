@@ -21,7 +21,12 @@ public sealed class ServicoBackupTests : IDisposable
                 <tr><td><a class="d" href="/mount.ps3/teste">Mount</a></td></tr>
                 <tr><td><a class="w" href="http://externo/teste">Outro servidor</a></td></tr>
                 """),
-            Save + "Jogo/" => Listagem("""<tr><td><a class="d" href="Dados/">...</a></td></tr>"""),
+            Save + "Jogo/" => Listagem("""
+                <tr><td><a class="w" href="PARAM.SFO">...</a></td></tr>
+                <tr><td><a class="d" href="Dados/">...</a></td></tr>
+                <tr><td><a class="d" href="../Outro/">...</a></td></tr>
+                """),
+            Save + "Jogo/PARAM.SFO" => new HttpResponseMessage { Content = new ByteArrayContent(SaveSimulado.Sfo()) },
             Save + "Jogo/Dados/" => Listagem("""
                 <tr><td><a class="d" href="../">..</a></td></tr>
                 <tr><td><a class="d" href=".././">Voltar</a></td></tr>
@@ -36,7 +41,9 @@ public sealed class ServicoBackupTests : IDisposable
             _ => throw new InvalidOperationException(rota)
         });
 
-        Assert.Equal([Save, Save + "Jogo/", Save + "Jogo/Dados/", Save + "Jogo/Dados/PARAM.SFO",
+        Assert.Equal([Save, Save + "Jogo/", Save + "Jogo/Dados/",
+            Save + "Jogo/", Save + "Jogo/Dados/", Save + "Jogo/PARAM.SFO", Save + "Jogo/Dados/PARAM.SFO",
+            Save + "Jogo/", Save + "Jogo/Dados/",
             Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", "/dev_hdd0/tmp/", WebMan], _pedidos);
         Assert.Equal(["Save", "Trophy", "WebMan"], _pasta.GetDirectories().Select(d => d.Name).Order());
         var versao = Assert.Single(Directory.GetDirectories(Path.Combine(_pasta.FullName, "Save", "Jogo")));
@@ -52,7 +59,7 @@ public sealed class ServicoBackupTests : IDisposable
         Assert.False(File.Exists(Path.Combine(versao, "COMO RESTAURAR.txt")));
         Assert.Contains(Trophy, Ler("Trophy/COMO RESTAURAR.txt"));
         Assert.Contains(WebMan, Ler("WebMan/COMO RESTAURAR.txt"));
-        Assert.Equal((3, 0, 12L), (resumo.Arquivos, resumo.Falhas, resumo.Bytes));
+        Assert.Equal((4, 0, 12L + SaveSimulado.Sfo().Length), (resumo.Arquivos, resumo.Falhas, resumo.Bytes));
     }
 
     [Fact]

@@ -19,6 +19,9 @@ public sealed class GuiasRestauracaoTests : IDisposable
         Assert.DoesNotContain(":8080", texto);
         Assert.Contains("21 por padrão", texto);
         Assert.Contains("Binário", texto);
+        Assert.Contains("Protegido", texto);
+        Assert.Contains("Quarentena", texto);
+        Assert.Contains("DIAGNOSTICO.txt", texto);
     }
 
     [Fact]

@@ -54,7 +54,7 @@ public static class Program
         try
         {
             var resumo = await ExecutarBackupAsync(http, Configuracao.CaminhoPadrao(), cancelamento.Token);
-            return resumo.Falhas == 0 ? 0 : 1;
+            return resumo.Falhas == 0 && resumo.EmQuarentena == 0 ? 0 : 1;
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
         {
@@ -89,6 +89,7 @@ public static class Program
         {
             Console.WriteLine($"\nResumo | {resumo.Arquivos} arquivo(s) baixado(s) | " +
                               $"{resumo.Inalterados} inalterado(s) | {resumo.VersoesSalvas} cópia(s) preservada(s) | " +
+                              $"{resumo.EmQuarentena} em quarentena | {resumo.Rejeitadas} rejeitada(s) | " +
                               $"{resumo.Falhas} falha(s) | " +
                               $"{resumo.Bytes:N0} bytes transferidos | Tempo decorrido: {tempo.Elapsed:hh\\:mm\\:ss\\.fff}");
         }

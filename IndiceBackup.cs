@@ -13,6 +13,7 @@ internal sealed class IndiceBackup
     private bool _alterado;
 
     public bool TemRegistros => _itens.Count != 0;
+    public int Quantidade => _itens.Count;
 
     public IndiceBackup(string raiz)
     {

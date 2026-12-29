@@ -17,6 +17,12 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
 
     public void IniciarIncremental() => _ritmo.IniciarIncremental();
 
+    public Task AguardarGravacaoAsync(CancellationToken token)
+    {
+        _ritmo.DesativarAceleracao();
+        return Task.Delay(intervaloListagemMs == 0 ? 0 : 3000, token);
+    }
+
     public Task<string> LerPastaAsync(Uri url, CancellationToken cancelamento, bool descoberta = false) =>
         RequisitarAsync(url, LerHtmlAsync, cancelamento, descoberta);
 

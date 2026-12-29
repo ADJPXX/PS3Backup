@@ -9,6 +9,7 @@ internal sealed class Configuracao
     public required string PastaRaiz { get; init; }
     public required string[] Perfis { get; init; }
     public required int TimeoutSegundos { get; init; }
+    public int LimiteQuarentena { get; init; } = 3;
     public required string[] ArquivosWebMan { get; init; }
     public string Arquivo { get; private set; } = "";
 
@@ -43,6 +44,8 @@ internal sealed class Configuracao
         const int maximoSegundos = (int)((uint.MaxValue - 1) / 1000);
         if (config.TimeoutSegundos is <= 0 or > maximoSegundos)
             throw new InvalidDataException($"TimeoutSegundos deve estar entre 1 e {maximoSegundos}.");
+        if (config.LimiteQuarentena is < 1 or > 100)
+            throw new InvalidDataException("LimiteQuarentena deve estar entre 1 e 100 por jogo.");
 
         var raiz = new Uri(config.EnderecoPS3, "/dev_hdd0/");
         if (config.ArquivosWebMan is not { Length: > 0 } || config.ArquivosWebMan.Any(rota =>

@@ -69,6 +69,13 @@ internal static class GuiasRestauracao
             No formato antigo, os arquivos ficam diretamente na pasta do jogo.
             Nesse caso, use apenas os arquivos e subpastas originais do save.
 
+            Se você já testou uma versão no jogo, pode guardá-la pela opção
+            Proteger save saudável da bandeja. Selecione a pasta com a data.
+            Para restaurar essa cópia, abra Protegido e a data escolhida.
+            Ela fica fora da rotação automática das três versões mais recentes.
+            Evite as cópias em Quarentena. Consulte o DIAGNOSTICO.txt da data
+            para entender o alerta. Não envie essas pastas de controle ao PS3.
+
             Trabalhe com uma cópia fora do histórico. Copie todo o CONTEÚDO da
             versão escolhida, incluindo subpastas, para uma pasta vazia chamada
             {jogo}

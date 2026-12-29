@@ -187,14 +187,21 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     if (categoria == "Save" && save == null)
                     {
                         var perfil = raiz.Segments[^2].TrimEnd('/');
-                        using var jogo = new AtualizacaoSave(caminho, perfil);
+                        using var jogo = new AtualizacaoSave(caminho, perfil, config.LimiteQuarentena);
                         var falhas = resumo.Falhas;
-                        await BaixarPastaAsync(categoria, raiz, item.Url, jogo.Atual, cancelamento, save: jogo);
+                        await BaixarPastaAsync(categoria, item.Url, item.Url, jogo.Atual, cancelamento, save: jogo);
                         if (resumo.Falhas == falhas)
                         {
-                            await jogo.ConfirmarAsync(cliente, raiz, _indice, resumo, cancelamento);
+                            try
+                            {
+                                await jogo.ConfirmarAsync(cliente, item.Url, _indice, resumo, cancelamento);
+                            }
+                            catch (InvalidDataException ex)
+                            {
+                                resumo.RegistrarRejeicao(item.Nome, ex.Message);
+                            }
                             // O guia fica ao lado das versões, nunca nos dados de uma versão.
-                            if (jogo.Atual != caminho)
+                            if (Directory.Exists(caminho) && (!jogo.TemCopia || jogo.Atual != caminho))
                                 GravarGuia(caminho, () => GuiasRestauracao.Save(item.Url, perfil));
                         }
                     }
@@ -208,12 +215,12 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     resumo.RegistrarInalterado();
                     continue;
                 }
-                Console.WriteLine($"[{categoria}] Baixando {caminho}");
                 if (save != null)
                 {
-                    resumo.RegistrarDownload(await save.ReceberAsync(cliente, item, caminho, cancelamento));
+                    save.Planejar(item, caminho);
                     continue;
                 }
+                Console.WriteLine($"[{categoria}] Baixando {caminho}");
                 var inicioCopia = DateTime.UtcNow;
                 var bytes = await cliente.BaixarArquivoAsync(item, caminho, cancelamento);
                 resumo.RegistrarDownload(bytes);

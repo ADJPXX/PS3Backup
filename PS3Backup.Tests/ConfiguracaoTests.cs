@@ -24,8 +24,22 @@ public sealed class ConfiguracaoTests : IDisposable
         Assert.Equal(@"D:\Backups\PS3\", config.PastaRaiz);
         Assert.Equal("00000006", Assert.Single(config.Perfis));
         Assert.Equal(30, config.TimeoutSegundos);
+        Assert.Equal(3, config.LimiteQuarentena);
         Assert.Equal("/dev_hdd0/tmp/wm_config.bin", Assert.Single(config.ArquivosWebMan));
         Assert.Equal(Arquivo, Assert.Single(_pasta.GetFiles()).FullName);
+    }
+
+    [Fact]
+    public void LimiteOpcionalPreservaConfiguracaoAntigaERecusaRetencaoInvalida()
+    {
+        Configuracao.Carregar(Arquivo);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Arquivo))!.AsObject();
+        json.Remove("LimiteQuarentena");
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.Equal(3, Configuracao.Carregar(Arquivo).LimiteQuarentena);
+        json["LimiteQuarentena"] = 0;
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.Throws<InvalidDataException>(() => Configuracao.Carregar(Arquivo));
     }
 
     [Fact]

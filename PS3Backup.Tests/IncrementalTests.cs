@@ -147,7 +147,7 @@ public sealed class IncrementalTests : IDisposable
             """;
         await ExecutarAsync(pasta, _ => "aaaa", Linha("dados"));
         var igual = await ExecutarAsync(pasta, _ => "aaaa", Linha("dados"));
-        Assert.Equal(2, igual.Inalterados);
+        Assert.Equal(3, igual.Inalterados);
         Assert.Empty(_downloads);
         var alterado = await ExecutarAsync(pasta, _ => "bbbb", Linha("dados", "22:31"));
         Assert.Equal([Save + "Jogo/dados"], _downloads);
@@ -253,6 +253,7 @@ public sealed class IncrementalTests : IDisposable
         await ExecutarAsync(Jogo, _ => "bom!", Linha("dados"));
         var original = Assert.Single(Versoes);
         File.Move(Path.Combine(original, "dados"), Local("Jogo/dados"));
+        File.Move(Path.Combine(original, "PARAM.SFO"), Local("Jogo/PARAM.SFO"));
         Directory.Delete(original);
         File.Delete(Local("Jogo/.versoes.json"));
         var migrado = await ExecutarAsync(Jogo, _ => throw new InvalidOperationException(), Linha("dados"));
@@ -291,14 +292,14 @@ public sealed class IncrementalTests : IDisposable
     [Fact]
     public async Task NaoMisturaVersoesQuandoUmComponenteDesaparece()
     {
-        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("PARAM.PFD"));
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("PARAM.PFD", bytes: 32768));
         var anterior = File.ReadAllBytes(Indice);
         var resultado = await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:31"));
         Assert.Equal(1, resultado.Falhas);
         Assert.Equal(0, resultado.VersoesSalvas);
         Assert.Single(Versoes);
         Assert.Equal("bom!", LerJogo("dados"));
-        Assert.Equal("bom!", LerJogo("PARAM.PFD"));
+        Assert.Equal(SaveSimulado.Pfd(), File.ReadAllBytes(Path.Combine(Versoes[0], "PARAM.PFD")));
         Assert.Equal(anterior, File.ReadAllBytes(Indice));
     }
 
@@ -322,6 +323,7 @@ public sealed class IncrementalTests : IDisposable
         string? conteudoPasta = null, string? segundaListagem = null)
     {
         _downloads.Clear();
+        var sfo = Linha("PARAM.SFO", bytes: SaveSimulado.Sfo().Length);
         using var http = new HttpClient(new Simulador(rota =>
         {
             if (!rota.EndsWith('/'))
@@ -329,7 +331,9 @@ public sealed class IncrementalTests : IDisposable
             return rota switch
             {
                 Save => $"<table id='files'>{linhas}</table>",
-                Save + "Jogo/" => $"<table id='files'>{(_downloads.Count > 0 ? segundaListagem ?? conteudoPasta : conteudoPasta)}</table>",
+                Save + "Jogo/" => $"<table id='files'>{sfo}{(_downloads.Count > 0 ? segundaListagem ?? conteudoPasta : conteudoPasta)}</table>",
+                Save + "Jogo/PARAM.SFO" => System.Text.Encoding.UTF8.GetString(SaveSimulado.Sfo()),
+                Save + "Jogo/PARAM.PFD" => System.Text.Encoding.UTF8.GetString(SaveSimulado.Pfd()),
                 Trophy => "<table id='files'></table>",
                 Tmp => $"<table id='files'>{Linha("wm_config.bin")}{Linha("outro.bin")}</table>",
                 Config => "conf",

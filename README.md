@@ -8,6 +8,8 @@ Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo.
 
 Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`.
 
+**Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`. **Abrir pasta de saves** entra diretamente em `Save`.
+
 Os intervalos contam entre os inícios das verificações. Se uma cópia demorar, o programa pula os horários vencidos e evita sobreposições. **Fazer backup agora** verifica todas as categorias e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
 
 ## Histórico dos saves
@@ -27,9 +29,28 @@ Save\BLUS31493GAMEPROGRESSION\
 
 O aplicativo consulta as listagens HTTP enquanto está aberto. Se houver várias gravações entre duas consultas, só a última disponível poderá ser copiada. Cada pasta de save tem seu próprio histórico. Troféus e configurações continuam com a cópia incremental atual.
 
-O programa prepara os arquivos alterados em uma pasta temporária. Se só a data mudou e os bytes são iguais, o histórico fica intacto. Ao atualizar um save existente, ele confere novamente as listagens do jogo que mudou, junta os arquivos inalterados da cópia local e só remove a versão mais antiga depois que a nova está pronta. Uma falha de transferência, uma listagem instável ou um arquivo antes preenchido que agora está vazio impede essa atualização. Se faltar um componente antigo ao montar a nova versão, o programa preserva as cópias anteriores e registra o problema.
+## Proteção manual de um save saudável
 
-**Recuperação.** Escolha a pasta anterior ao travamento e copie todo o conteúdo para um local separado, sem misturar arquivos de versões diferentes. Para guardar indefinidamente uma versão que o jogo conseguiu abrir, copie-a para fora da árvore de backup. A verificação de integridade da transferência não garante que o jogo carregue o save. Três gravações corrompidas diferentes podem substituir as três boas na rotação.
+1. Confirme que o jogo carrega a versão que deseja guardar. Aguarde o fim da verificação atual.
+2. Clique com o botão direito no ícone e escolha **Proteger save saudável…**. Dentro da pasta do jogo, selecione uma das pastas com data e hora.
+3. Confira o caminho antes de confirmar. O programa faz uma cópia local independente em `Save\<jogo>\Protegido\<data>\`. Com vários perfis, o ID vem antes do jogo.
+
+Cada jogo pode ter uma cópia protegida além das três versões automáticas. Só uma nova proteção manual confirmada pode substituir a anterior. A versão antiga permanece se a cópia ou a validação falhar. Para restaurar, use o conteúdo da pasta datada dentro de `Protegido` e siga o guia do jogo.
+
+## Validação e quarentena
+
+O programa usa quatro verificações antes de atualizar o histórico.
+
+1. **Estrutura.** Confere o [cabeçalho e as tabelas do PARAM.SFO](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Loader/PSF.cpp), o tamanho e o cabeçalho do `PARAM.PFD` quando presente, a leitura de `ICON0.PNG` segundo o [formato PNG](https://www.w3.org/TR/png-3/) e padrões anormais de bytes zerados nos dados.
+2. **Histórico.** Compara os componentes com até três versões locais. Uma queda de pelo menos 75% em um arquivo de dados cuja referência tenha pelo menos 1 KiB gera um alerta. A referência é o tamanho anterior ou a mediana quando há três amostras.
+3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Se os bytes mudaram, confere de novo depois. Reúne a cópia completa em uma pasta temporária. Sem mudanças, mantém a consulta incremental habitual. Os pedidos ao console são sequenciais.
+4. **Destino.** Publica uma versão aprovada antes de remover a mais antiga. Se só a data mudou, mantém o histórico. Um download incompleto, um componente desaparecido, um arquivo que ficou vazio, uma listagem instável ou um `PARAM.SFO` inválido impedem a atualização. O programa registra a falha e tenta de novo no próximo ciclo.
+
+Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. A bandeja avisa quando há uma nova quarentena ou rejeição. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
+
+O limite padrão é de três cópias suspeitas por jogo. Para mudar, defina `"LimiteQuarentena": 5` no JSON, por exemplo. São aceitos valores de 1 a 100. O limite é aplicado na entrada de uma nova cópia suspeita e nunca atinge o histórico normal ou a cópia protegida. Com metadados confiáveis, o programa reconhece a última quarentena sem repetir o download. Sem eles, confere os bytes e evita duplicar a mesma versão.
+
+**Limites da validação.** O programa não autentica assinaturas nem interpreta os dados internos de cada jogo. Um alerta pode refletir uma mudança legítima, e um save aprovado ainda pode falhar no jogo. Guarde uma versão que você já testou.
 
 ## Guias de restauração
 

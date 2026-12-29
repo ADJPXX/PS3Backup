@@ -5,12 +5,29 @@ internal sealed class ResumoBackup
     public int Arquivos { get; private set; }
     public int Inalterados { get; private set; }
     public int VersoesSalvas { get; private set; }
+    public int EmQuarentena { get; private set; }
+    public int NovasQuarentenas { get; private set; }
+    public int Rejeitadas { get; private set; }
     public long Bytes { get; private set; }
     public int Falhas { get; private set; }
 
     public void RegistrarInalterado() => Inalterados++;
 
     public void RegistrarVersao() => VersoesSalvas++;
+
+    public void RegistrarQuarentena(string caminho, bool nova)
+    {
+        EmQuarentena++;
+        if (nova)
+            NovasQuarentenas++;
+        Console.WriteLine($"[AVISO] [Save] Cópia em quarentena em {caminho}. Consulte DIAGNOSTICO.txt.");
+    }
+
+    public void RegistrarRejeicao(string jogo, string motivo)
+    {
+        Rejeitadas++;
+        RegistrarFalha("Save", $"{jogo} | Atualização rejeitada. {motivo} Histórico preservado.");
+    }
 
     public void RegistrarDownload(long bytes)
     {
