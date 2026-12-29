@@ -8,10 +8,12 @@ internal sealed class HistoricoSave
 {
     internal const string Quarentena = "Quarentena";
     internal const string Protegido = "Protegido";
-    private const string Formato = "yyyy-MM-dd_HH-mm-ss-fff";
+    private const string Formato = "dd_MM_yyyy - HH_mm_ss";
+    private const string FormatoAntigo = "yyyy-MM-dd_HH-mm-ss-fff";
     private const string Controle = ".versoes.json";
     internal const string SufixoMigracao = ".migracao-ps3backup";
-    private sealed record Registro(string Perfil, string Jogo, List<string> Pastas, string? Grupo = null);
+    private sealed record Registro(string Perfil, string Jogo, List<string> Pastas, string? Grupo = null,
+        Dictionary<string, string>? NovasDatas = null);
 
     private readonly string _pasta;
     private readonly string _perfil;
@@ -20,6 +22,7 @@ internal sealed class HistoricoSave
     private readonly int _limite;
     private readonly List<string> _versoes;
     private readonly bool _legado;
+    private bool _datasPendentes;
     public string Atual => _versoes.Count == 0 ? _pasta : Path.Combine(_pasta, _versoes[^1]);
     public bool TemCopia => _legado || _versoes.Count > 0;
     public IEnumerable<string> Versoes => _legado && _versoes.Count == 0
@@ -87,8 +90,24 @@ internal sealed class HistoricoSave
             throw new InvalidDataException($"Não foi possível identificar o histórico em {pasta}. Cópias preservadas.");
     }
 
+    private static bool LerData(string nome, string formato, out DateTime data) =>
+        DateTime.TryParseExact(nome, formato, CultureInfo.InvariantCulture, DateTimeStyles.None, out data);
+
     private static bool NomeValido(string nome) =>
-        DateTime.TryParseExact(nome, Formato, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+        LerData(nome, Formato, out _) || LerData(nome, FormatoAntigo, out _);
+
+    private string NomeDisponivel(DateTime data, HashSet<string>? reservados = null)
+    {
+        while (true)
+        {
+            var nome = data.ToString(Formato, CultureInfo.InvariantCulture);
+            if (!Path.Exists(Path.Combine(_pasta, nome)) && (reservados == null || reservados.Add(nome)))
+                return nome;
+            if (data.Year == 9999 && data > DateTime.MaxValue.AddSeconds(-1))
+                throw new InvalidDataException($"Não há data disponível para a versão em {_pasta}.");
+            data = data.AddSeconds(1);
+        }
+    }
 
     internal static void ExigirPastaNormal(string caminho)
     {
@@ -107,6 +126,27 @@ internal sealed class HistoricoSave
                 || registro.Pastas is not { Count: > 0 } pastas || pastas.Any(nome => !NomeValido(nome))
                 || pastas.Distinct().Count() != pastas.Count)
                 throw new InvalidDataException($"Histórico inválido ou de outro perfil em {arquivo}.");
+            // Uma interrupção pode deixar apenas parte das pastas com o novo nome.
+            // Resolve cada caminho sem alterar o disco durante a leitura.
+            if (registro.NovasDatas is { Count: > 0 } plano)
+            {
+                if (pasta != _pasta || plano.Values.Distinct().Count() != plano.Count)
+                    throw new InvalidDataException($"Conversão de datas inválida em {arquivo}.");
+                foreach (var (antigo, novo) in plano)
+                {
+                    int indice = pastas.IndexOf(antigo);
+                    if (indice < 0 || !LerData(antigo, FormatoAntigo, out _) ||
+                        !LerData(novo, Formato, out _) || pastas.Contains(novo))
+                        throw new InvalidDataException($"Nome inválido na conversão de datas em {arquivo}.");
+                    var origem = Path.Exists(Path.Combine(pasta, antigo));
+                    var destino = Path.Exists(Path.Combine(pasta, novo));
+                    if (origem == destino)
+                        throw new InvalidDataException($"Conversão ambígua em {arquivo}. Cópias preservadas.");
+                    if (destino)
+                        pastas[indice] = novo;
+                }
+                _datasPendentes = true;
+            }
             return pastas;
         }
         catch (JsonException ex)
@@ -115,13 +155,13 @@ internal sealed class HistoricoSave
         }
     }
 
-    private void Gravar(string pasta, List<string> pastas)
+    private void Gravar(string pasta, List<string> pastas, Dictionary<string, string>? novasDatas = null)
     {
         var arquivo = Path.Combine(pasta, Controle);
         var temporario = $"{arquivo}.{Guid.NewGuid():N}.tmp";
         try
         {
-            var registro = new Registro(_perfil, _jogo, pastas, _grupo);
+            var registro = new Registro(_perfil, _jogo, pastas, _grupo, novasDatas);
             File.WriteAllText(temporario, JsonSerializer.Serialize(registro));
             File.Move(temporario, arquivo, overwrite: true);
         }
@@ -129,6 +169,71 @@ internal sealed class HistoricoSave
         {
             File.Delete(temporario);
         }
+    }
+
+    public void AtualizarDatas(int limiteQuarentena)
+    {
+        var plano = PlanejarDatas();
+        // Uma versão protegida deve receber o mesmo nome da sua origem, mesmo
+        // quando havia duas gravações no mesmo segundo no formato antigo.
+        AtualizarGrupo(Protegido, 1, plano);
+        ConverterDatas(plano);
+        AtualizarGrupo(Quarentena, limiteQuarentena);
+    }
+
+    private void AtualizarGrupo(string grupo, int limite, Dictionary<string, string>? originais = null)
+    {
+        if (!Directory.Exists(Path.Combine(_pasta, grupo)))
+            return;
+        try
+        {
+            var historico = new HistoricoSave(_pasta, _perfil, grupo, limite);
+            historico.ConverterDatas(historico.PlanejarDatas(originais));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Console.WriteLine($"[AVISO] Não foi possível atualizar as datas de {grupo} em {_pasta}. {ex.Message}");
+        }
+    }
+
+    private Dictionary<string, string> PlanejarDatas(Dictionary<string, string>? originais = null)
+    {
+        var plano = new Dictionary<string, string>();
+        var reservados = new HashSet<string>();
+        foreach (var antigo in _versoes)
+        {
+            if (!LerData(antigo, FormatoAntigo, out var data))
+                continue;
+            if (originais != null && originais.TryGetValue(antigo, out var original))
+                data = DateTime.ParseExact(original, Formato, CultureInfo.InvariantCulture);
+            plano.Add(antigo, NomeDisponivel(data, reservados));
+        }
+        return plano;
+    }
+
+    private void ConverterDatas(Dictionary<string, string> plano)
+    {
+        if (plano.Count == 0 && !_datasPendentes)
+            return;
+
+        ExigirPastaNormal(_pasta);
+        if (plano.Count != 0)
+        {
+            // Persiste o plano antes da primeira renomeação. A ordem do registro,
+            // não a ordem alfabética dos nomes, determina a rotação.
+            Gravar(_pasta, _versoes, plano);
+            for (int i = 0; i < _versoes.Count; i++)
+            {
+                if (!plano.TryGetValue(_versoes[i], out var novo))
+                    continue;
+                var origem = Path.Combine(_pasta, _versoes[i]);
+                ExigirPastaNormal(origem);
+                Directory.Move(origem, Path.Combine(_pasta, novo));
+                _versoes[i] = novo;
+            }
+        }
+        Gravar(_pasta, _versoes);
+        _datasPendentes = false;
     }
 
     public void MigrarSeNecessario()
@@ -186,16 +291,10 @@ internal sealed class HistoricoSave
         Directory.CreateDirectory(_pasta);
         ExigirPastaNormal(_pasta);
         var data = DateTime.Now;
-        var nome = dataOriginal;
-        if (nome != null && !NomeValido(nome))
+        if (dataOriginal != null && !LerData(dataOriginal, Formato, out data) &&
+            !LerData(dataOriginal, FormatoAntigo, out data))
             throw new InvalidDataException("Nome de versão inválido.");
-        while (nome == null)
-        {
-            var candidata = data.ToString(Formato, CultureInfo.InvariantCulture);
-            data = data.AddMilliseconds(1);
-            if (!Directory.Exists(Path.Combine(_pasta, candidata)))
-                nome = candidata;
-        }
+        var nome = NomeDisponivel(data);
 
         var destino = Path.Combine(_pasta, nome);
         Directory.Move(temporaria, destino);

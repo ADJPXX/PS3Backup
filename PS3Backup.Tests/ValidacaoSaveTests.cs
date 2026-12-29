@@ -13,7 +13,7 @@ public sealed class ValidacaoSaveTests : IDisposable
         ["PARAM.SFO"] = SaveSimulado.Sfo(),
         ["dados"] = Enumerable.Repeat((byte)1, 4096).ToArray()
     };
-    private string Pasta => Path.Combine(_raiz.FullName, "Save", "JOGO");
+    private string Pasta => Path.Combine(_raiz.FullName, "Save", "ABC", "JOGO");
     private string Indice => Path.Combine(_raiz.FullName, ".ps3backup.json");
     private HistoricoSave Historico => new(Pasta, "00000006");
     private HistoricoSave Quarentena => Historico.AbrirQuarentena(2);
@@ -200,7 +200,7 @@ public sealed class ValidacaoSaveTests : IDisposable
         _dados["dados"] = new byte[4096];
         await ExecutarAsync(2);
         Assert.Throws<InvalidDataException>(() => new ProtecaoSave(Config, Quarentena.Atual));
-        var perfil = _raiz.CreateSubdirectory("Save/00000006");
+        var perfil = _raiz.CreateSubdirectory("Save/00000006/ABC");
         var pasta = Path.Combine(perfil.FullName, "JOGO");
         Directory.Move(Pasta, pasta);
         var historico = new HistoricoSave(pasta, "00000006");

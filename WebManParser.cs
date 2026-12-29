@@ -125,8 +125,15 @@ internal static class WebManParser
     {
         var caminho = destino.AbsolutePath.TrimEnd('/');
         var nome = Uri.UnescapeDataString(caminho[(caminho.LastIndexOf('/') + 1)..]);
+        return LimparNomeLocal(nome);
+    }
+
+    internal static string LimparNomeLocal(string nome, bool titulo = false)
+    {
         var limpo = new string(nome.Where(c => c >= ' ' && !"<>:\"/\\|?*".Contains(c)).ToArray())
             .TrimEnd(' ', '.');
+        if (titulo)
+            limpo = limpo.TrimStart();
 
         // Nomes de dispositivos continuam reservados no Windows mesmo com extensão.
         var dispositivo = limpo.Split('.')[0].TrimEnd().ToUpperInvariant();

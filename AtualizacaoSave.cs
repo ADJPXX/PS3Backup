@@ -155,7 +155,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         await RegistrarQuarentenaAsync(origem, _temporaria!, token);
         var diagnostico = $"""
             PS3Backup | Cópia suspeita em quarentena
-            Jogo     {Path.GetFileName(pasta)}
+            Save     {Path.GetFileName(pasta)}
             Perfil   {perfil}
             Data     {DateTime.Now:yyyy-MM-dd HH:mm:ss}
 

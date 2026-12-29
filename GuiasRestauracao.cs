@@ -45,6 +45,18 @@ internal static class GuiasRestauracao
            continuar. Nunca envie este TXT, arquivos .json de controle ou .tmp.
         """;
 
+    public static string Jogo() => $"""
+        {Assinatura}Jogo
+
+        Cada subpasta deste jogo tem o nome original de um save no PS3.
+        Abra a subpasta desejada e leia o COMO RESTAURAR.txt dentro dela.
+        Ele informa o perfil, o destino exato e as instruções de restauração.
+
+        Escolha uma única versão no formato DD_MM_AAAA - HH_MM_SS.
+        Para uma cópia protegida, abra Protegido e a data desejada.
+        Não misture versões nem envie esta pasta de jogo ou os guias para o PS3.
+        """;
+
     public static string Save(Uri pastaRemota, string perfil)
     {
         var destino = Uri.UnescapeDataString(pastaRemota.AbsolutePath.TrimEnd('/'));
@@ -64,7 +76,7 @@ internal static class GuiasRestauracao
             Feche o jogo e saia do PS3Backup pela bandeja. Guarde uma cópia do
             save atual antes de substituí-lo. Use o mesmo usuário no PS3.
             Escolha a pasta de data anterior ao problema. O nome segue o formato
-            ano-mês-dia_hora-minuto-segundo-milissegundo do PC. A primeira versão
+            DD_MM_AAAA - HH_MM_SS no horário local do PC. A primeira versão
             migrada usa a data da pasta antiga. A data não garante que o jogo abra.
             No formato antigo, os arquivos ficam diretamente na pasta do jogo.
             Nesse caso, use apenas os arquivos e subpastas originais do save.
@@ -82,7 +94,8 @@ internal static class GuiasRestauracao
 
             Confira se PARAM.SFO está diretamente nessa pasta. Preserve PARAM.PFD,
             ICON0.PNG e todos os demais arquivos presentes. Não misture versões.
-            Não envie a pasta com a data, .versoes.json ou este guia.
+            Não envie a pasta com o título do jogo, a pasta com a data,
+            .versoes.json ou este guia.
 
             OPÇÃO 1 — PENDRIVE
 
@@ -124,6 +137,19 @@ internal static class GuiasRestauracao
             """;
     }
 
+    public static string JogoTrofeus(string perfil) => $"""
+        {Assinatura}Coleção de troféus
+
+        Perfil de origem    {perfil}
+        Destino no PS3      /dev_hdd0/home/{perfil}/trophy/
+
+        O nome do jogo serve apenas para organizar o backup no computador.
+        Ao preparar a coleção completa, copie cada pasta NPWR... desta pasta
+        diretamente para a raiz de trophy, ao lado das outras pastas NPWR...
+        e de _TROPSYS_ do mesmo perfil. Não envie este guia nem a pasta do jogo.
+        Leia o COMO RESTAURAR.txt na raiz de Trophy antes de fazer a transferência.
+        """;
+
     public static string Trofeus(Uri endereco, string[] perfis)
     {
         var pastas = string.Join(Environment.NewLine, perfis.Select(id =>
@@ -140,6 +166,19 @@ internal static class GuiasRestauracao
             Use o mesmo console, perfil e conta de origem. A pasta Trophy guarda
             uma cópia incremental. Ela pode conter arquivos de momentos diferentes.
             Não há três versões por jogo nesta categoria.
+
+            COMO PREPARAR A ESTRUTURA ORIGINAL
+
+            1. No PC, crie uma pasta vazia chamada trophy fora do backup.
+            2. Abra cada pasta de jogo do perfil escolhido. Copie as pastas
+               NPWR... inteiras para dentro de trophy, sem a pasta do jogo.
+               Exemplo para GTA IV
+               GTA IV\NPWR00132_00\  ->  trophy\NPWR00132_00\
+            3. Copie também _TROPSYS_ e as demais pastas e arquivos originais
+               da raiz desse perfil para o mesmo nível. Não copie os guias.
+               Se houver dois diretórios com o mesmo ID, pare e confira a origem.
+            4. Confira se _TROPSYS_ e todas as pastas NPWR... estão lado a lado.
+               O nome do jogo só existe no PC. Não o envie ao console.
 
             TROFÉUS JÁ SINCRONIZADOS
 
@@ -162,7 +201,7 @@ internal static class GuiasRestauracao
                Identifique o perfil no mapa acima. Baixe a pasta trophy atual
                inteira para um local separado no PC e verifique a reserva.
             2. Prepare uma pasta temporária ao lado da pasta trophy no PS3.
-               Envie para ela apenas o conteúdo do perfil selecionado, mantendo
+               Envie para ela apenas o conteúdo da pasta preparada no PC, mantendo
                a estrutura completa, inclusive as pastas NPWR... e _TROPSYS_.
                Não crie trophy/trophy, nem coloque o ID do usuário dentro de trophy.
             3. Não misture o índice _TROPSYS_ com pastas de outra conta ou cópia.

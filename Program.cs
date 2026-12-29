@@ -11,17 +11,21 @@ public static class Program
     public static int Main(string[] args)
     {
         bool umaVez = args is ["--uma-vez"] or ["--once"];
-        if (umaVez)
+        bool organizar = args is ["--organizar-saves" or "--organizar-trofeus"];
+        if (umaVez || organizar)
             AttachConsole(uint.MaxValue);
 
         // O mesmo bloqueio cobre o modo de bandeja e as execuções avulsas.
         using var instancia = new Mutex(false, @"Local\PS3Backup", out bool primeira);
         if (!primeira)
         {
-            if (umaVez)
+            if (umaVez || organizar)
                 Console.Error.WriteLine("O PS3Backup já está em execução. Use o ícone na bandeja.");
             return 2;
         }
+
+        if (organizar)
+            return OrganizarLocalmente(trofeus: args[0] == "--organizar-trofeus");
 
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
@@ -39,6 +43,38 @@ public static class Program
 
     [DllImport("kernel32.dll")]
     private static extern bool AttachConsole(uint processo);
+
+    // A organização local também pode ser executada com o console desligado.
+    private static int OrganizarLocalmente(bool trofeus)
+    {
+        try
+        {
+            var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
+            var resumo = new ResumoBackup();
+            var raiz = Path.Combine(config.PastaRaiz, trofeus ? "Trophy" : "Save");
+            if (!Directory.Exists(raiz))
+                return 0;
+            HistoricoSave.ExigirPastaNormal(raiz);
+            foreach (var perfil in config.Perfis)
+            {
+                var pasta = config.Perfis.Length > 1 ? Path.Combine(raiz, perfil) : raiz;
+                if (trofeus)
+                    new OrganizadorTrofeus(pasta, perfil).OrganizarExistentes(resumo, CancellationToken.None);
+                else
+                    new OrganizadorSaves(pasta, perfil, config.LimiteQuarentena)
+                        .OrganizarExistentes(resumo, CancellationToken.None, config.EnderecoPS3);
+            }
+            if (trofeus)
+                GuiasRestauracao.Gravar(raiz, GuiasRestauracao.Trofeus(config.EnderecoPS3, config.Perfis));
+            return resumo.Falhas == 0 ? 0 : 1;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException
+                                   or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Console.Error.WriteLine($"[ERRO] {ex.Message}");
+            return 1;
+        }
+    }
 
     private static async Task<int> ExecutarUmaVezAsync(HttpClient http)
     {

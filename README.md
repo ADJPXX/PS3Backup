@@ -8,34 +8,44 @@ Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo.
 
 Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`.
 
-**Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`. **Abrir pasta de saves** entra diretamente em `Save`.
+**Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`.
 
 Os intervalos contam entre os inícios das verificações. Se uma cópia demorar, o programa pula os horários vencidos e evita sobreposições. **Fazer backup agora** verifica todas as categorias e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
 
 ## Histórico dos saves
 
-**Ao atualizar**, selecione **Sair** na bandeja antes de abrir o novo executável. A primeira verificação bem-sucedida de cada jogo organiza o backup existente como a primeira versão. Ela preserva os dados locais e usa a data da pasta antiga. Use a versão nova do aplicativo para trabalhar com essa estrutura.
+**Ao atualizar**, selecione **Sair** na bandeja e substitua o executável. Mantenha o JSON atual. Na próxima verificação com o PS3 disponível, o programa agrupa os históricos existentes por jogo e converte as datas antigas. Para organizar somente os históricos locais, com o aplicativo fechado, execute `PS3Backup.exe --organizar-saves`. Esse modo funciona com o console desligado e usa a configuração ao lado do executável.
 
-Clique em **Abrir pasta de saves** na bandeja. Dentro de `Save`, cada pasta de jogo mantém até três cópias completas. Com vários perfis, o ID do perfil vem antes do jogo. As datas das novas pastas indicam a hora local em que o computador concluiu a cópia. Mantenha o arquivo de controle `.versoes.json` junto delas.
+Na bandeja, clique em **Abrir pasta raiz dos backups** e entre em `Save`. O caminho é `Save\<nome do jogo>\<pasta original do save>\<data e hora>\`. Com vários perfis, o ID do perfil vem antes do jogo. Cada identificador tem um histórico independente de até três versões. Mantenha o arquivo de controle `.versoes.json` junto delas.
 
-Por exemplo, após quatro alterações detectadas às 15h, 15h05, 15h10 e 15h15, ficam estas três versões do mesmo jogo.
+O nome do jogo vem do campo `TITLE` do `PARAM.SFO` local. O programa remove marcas registradas e caracteres incompatíveis com o Windows, agrupa saves com o mesmo código de jogo e usa o nome curto GTA IV. Quando falta um título legível, usa o código do jogo ou a pasta `Sem título (<identificador>)`. A pasta de cada save mantém o identificador original para restauração.
 
 ```text
-Save\BLUS31493GAMEPROGRESSION\
-  2026-12-29_15-05-00-000\
-  2026-12-29_15-10-00-000\
-  2026-12-29_15-15-00-000\
+Save\
+  Gran Turismo 6\
+    BCJS37016-GAME6\
+      29_12_2026 - 15_11_50\
+      29_12_2026 - 15_26_47\
+    BCJS37016-BKUP6\
+      29_12_2026 - 15_11_58\
+  GTA IV\
+    BLUS30127PROFILE\
+      29_12_2026 - 15_13_03\
+    BLUS30127SGTA412\
+      29_12_2026 - 15_12_56\
 ```
+
+As datas seguem `DD_MM_AAAA - HH_MM_SS` no horário local do computador. O Windows reserva os dois-pontos. Se duas versões tiverem o mesmo segundo, o aplicativo escolhe o próximo segundo livre. A rotação usa a ordem do histórico, inclusive na virada de mês ou ano. Se houver dois históricos com o mesmo identificador no perfil, o programa preserva ambos e registra o conflito.
 
 O aplicativo consulta as listagens HTTP enquanto está aberto. Se houver várias gravações entre duas consultas, só a última disponível poderá ser copiada. Cada pasta de save tem seu próprio histórico. Troféus e configurações continuam com a cópia incremental atual.
 
 ## Proteção manual de um save saudável
 
 1. Confirme que o jogo carrega a versão que deseja guardar. Aguarde o fim da verificação atual.
-2. Clique com o botão direito no ícone e escolha **Proteger save saudável…**. Dentro da pasta do jogo, selecione uma das pastas com data e hora.
-3. Confira o caminho antes de confirmar. O programa faz uma cópia local independente em `Save\<jogo>\Protegido\<data>\`. Com vários perfis, o ID vem antes do jogo.
+2. Clique com o botão direito no ícone e escolha **Proteger save saudável…**. Abra o jogo, entre na pasta do save e selecione uma das datas.
+3. Confira o caminho antes de confirmar. O programa faz uma cópia local independente em `Save\<jogo>\<save>\Protegido\<data>\`. Com vários perfis, o ID vem antes do jogo.
 
-Cada jogo pode ter uma cópia protegida além das três versões automáticas. Só uma nova proteção manual confirmada pode substituir a anterior. A versão antiga permanece se a cópia ou a validação falhar. Para restaurar, use o conteúdo da pasta datada dentro de `Protegido` e siga o guia do jogo.
+Cada save pode ter uma cópia protegida além das três versões automáticas. Só uma nova proteção manual confirmada pode substituir a anterior. A versão antiga permanece se a cópia ou a validação falhar. Para restaurar, use o conteúdo da pasta datada dentro de `Protegido` e siga o guia do save.
 
 ## Validação e quarentena
 
@@ -46,15 +56,35 @@ O programa usa quatro verificações antes de atualizar o histórico.
 3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Se os bytes mudaram, confere de novo depois. Reúne a cópia completa em uma pasta temporária. Sem mudanças, mantém a consulta incremental habitual. Os pedidos ao console são sequenciais.
 4. **Destino.** Publica uma versão aprovada antes de remover a mais antiga. Se só a data mudou, mantém o histórico. Um download incompleto, um componente desaparecido, um arquivo que ficou vazio, uma listagem instável ou um `PARAM.SFO` inválido impedem a atualização. O programa registra a falha e tenta de novo no próximo ciclo.
 
-Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. A bandeja avisa quando há uma nova quarentena ou rejeição. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
+Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\<save>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. A bandeja avisa quando há uma nova quarentena ou rejeição. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
 
-O limite padrão é de três cópias suspeitas por jogo. Para mudar, defina `"LimiteQuarentena": 5` no JSON, por exemplo. São aceitos valores de 1 a 100. O limite é aplicado na entrada de uma nova cópia suspeita e nunca atinge o histórico normal ou a cópia protegida. Com metadados confiáveis, o programa reconhece a última quarentena sem repetir o download. Sem eles, confere os bytes e evita duplicar a mesma versão.
+O limite padrão é de três cópias suspeitas por save. Para mudar, defina `"LimiteQuarentena": 5` no JSON, por exemplo. São aceitos valores de 1 a 100. O limite é aplicado na entrada de uma nova cópia suspeita e nunca atinge o histórico normal ou a cópia protegida. Com metadados confiáveis, o programa reconhece a última quarentena sem repetir o download. Sem eles, confere os bytes e evita duplicar a mesma versão.
 
 **Limites da validação.** O programa não autentica assinaturas nem interpreta os dados internos de cada jogo. Um alerta pode refletir uma mudança legítima, e um save aprovado ainda pode falhar no jogo. Guarde uma versão que você já testou.
 
+## Organização dos troféus
+
+O programa guarda uma cópia incremental em `Trophy\<jogo>\<NPWR>\`. Com vários perfis, o ID do perfil vem antes do jogo. O índice compartilhado `_TROPSYS_` fica na raiz de cada perfil e os arquivos de cada jogo ficam diretamente na pasta original, sem versões por data.
+
+```text
+Trophy\
+  _TROPSYS_\
+    TROPSYS.DAT
+  GTA IV\
+    NPWR00132_00\
+      TROPUSR.DAT
+  Gran Turismo 6\
+    NPWR04712_00\
+      TROPUSR.DAT
+```
+
+Na verificação completa, o programa lê o título nos arquivos locais `TROPCONF.SFM` ou `PARAM.SFO`. Se o nome ainda estiver indisponível, usa uma pasta provisória com o identificador. Repetições do mesmo NPWR no perfil são preservadas e registradas para conferência. Para organizar somente os troféus locais, com o aplicativo fechado, execute `PS3Backup.exe --organizar-trofeus`. Esse comando não acessa o console.
+
+**Restauração dos troféus.** Consulte `Trophy\COMO RESTAURAR.txt`. Monte uma cópia de trabalho com todas as pastas NPWR diretamente ao lado de `_TROPSYS_` do mesmo perfil. Os nomes dos jogos e os guias ficam apenas no PC.
+
 ## Guias de restauração
 
-O PS3Backup gera arquivos \`COMO RESTAURAR.txt\` em português. Abra **Abrir pasta de saves** na bandeja e entre na pasta do jogo. O guia fica ao lado das versões datadas e indica o perfil, o nome original da pasta, o destino no PS3 e os procedimentos por pendrive ou rede com FileZilla Client e WinSCP. Com mais de um perfil, escolha primeiro a pasta do usuário.
+O PS3Backup gera arquivos `COMO RESTAURAR.txt` em português. Para encontrá-los, clique em **Abrir pasta raiz dos backups** e entre em `Save`. Cada jogo tem um guia de navegação. Dentro da pasta do save, o guia ao lado das datas indica o perfil, o nome original, o destino no PS3 e os procedimentos por pendrive ou rede com FileZilla Client e WinSCP. Com mais de um perfil, escolha primeiro a pasta do usuário.
 
 Na verificação completa, o programa também atualiza os guias em \`Trophy\` e \`WebMan\`. O primeiro diferencia a sincronização pela PSN da recuperação local e relaciona os perfis. O segundo informa o destino de cada arquivo de configuração. Os guias usam o último endereço conhecido do console. Confirme a porta e as credenciais FTP no webMAN.
 

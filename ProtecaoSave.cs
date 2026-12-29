@@ -13,17 +13,22 @@ internal sealed class ProtecaoSave
         var relativo = Path.GetRelativePath(raiz, Versao);
         var partes = relativo.Split(Path.DirectorySeparatorChar);
         bool varios = config.Perfis.Length > 1;
-        if (Path.IsPathRooted(relativo) || partes.Length != (varios ? 3 : 2) ||
+        int inicio = varios ? 1 : 0;
+        if (Path.IsPathRooted(relativo) || partes.Length - inicio is not (2 or 3) ||
             partes.Any(p => p is "." or ".." or "") ||
+            (!varios && partes.Length == 3 && partes[0].Length == 8 && partes[0].All(char.IsAsciiDigit)) ||
             (varios && !config.Perfis.Contains(partes[0])))
-            throw new InvalidDataException("Escolha uma pasta datada dentro do jogo e do perfil configurado.");
+            throw new InvalidDataException("Escolha uma pasta datada dentro do jogo e do save do perfil configurado.");
 
         var perfil = varios ? partes[0] : config.Perfis[0];
         var jogo = Path.GetDirectoryName(Versao)!;
         HistoricoSave.ExigirPastaNormal(raiz);
-        if (varios)
-            HistoricoSave.ExigirPastaNormal(Path.Combine(raiz, perfil));
-        HistoricoSave.ExigirPastaNormal(jogo);
+        var ancestral = raiz;
+        foreach (var parte in partes[..^1])
+        {
+            ancestral = Path.Combine(ancestral, parte);
+            HistoricoSave.ExigirPastaNormal(ancestral);
+        }
         var historico = new HistoricoSave(jogo, perfil);
         if (!historico.Versoes.Contains(Versao, StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException("Selecione uma das versões datadas do histórico normal do jogo.");

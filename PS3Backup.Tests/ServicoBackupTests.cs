@@ -46,12 +46,13 @@ public sealed class ServicoBackupTests : IDisposable
             Save + "Jogo/", Save + "Jogo/Dados/",
             Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", "/dev_hdd0/tmp/", WebMan], _pedidos);
         Assert.Equal(["Save", "Trophy", "WebMan"], _pasta.GetDirectories().Select(d => d.Name).Order());
-        var versao = Assert.Single(Directory.GetDirectories(Path.Combine(_pasta.FullName, "Save", "Jogo")));
+        var versao = Assert.Single(Directory.GetDirectories(Path.Combine(_pasta.FullName, "Save", "ABC", "Jogo")));
         Assert.Equal("save", File.ReadAllText(Path.Combine(versao, "Dados", "PARAM.SFO")));
         Assert.Equal("trofeu", Ler("Trophy/NPWR/TROPUSR.DAT"));
         Assert.Equal("wm", Ler("WebMan/wm_config.bin"));
-        Assert.Equal(3, _pasta.GetFiles("COMO RESTAURAR.txt", SearchOption.AllDirectories).Length);
-        var guia = Ler("Save/Jogo/COMO RESTAURAR.txt");
+        Assert.Equal(4, _pasta.GetFiles("COMO RESTAURAR.txt", SearchOption.AllDirectories).Length);
+        Assert.Contains("DD_MM_AAAA - HH_MM_SS", Ler("Save/ABC/COMO RESTAURAR.txt"));
+        var guia = Ler("Save/ABC/Jogo/COMO RESTAURAR.txt");
         Assert.Contains(Save + "Jogo/", guia);
         Assert.Contains(@"PS3\SAVEDATA\Jogo\PARAM.SFO", guia);
         Assert.Contains("FileZilla", guia);

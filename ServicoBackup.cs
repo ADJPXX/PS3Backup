@@ -87,7 +87,8 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
 
                 // Aproveita a listagem já recebida durante a verificação do console.
                 await BaixarPastaAsync(categoria, raiz, raiz, local, cancelamento,
-                    raiz == conexao.Pasta ? conexao.Itens : null);
+                    raiz == conexao.Pasta ? conexao.Itens : null,
+                    trofeus: categoria == "Trophy" ? new OrganizadorTrofeus(local, perfil) : null);
             }
         }
 
@@ -123,7 +124,8 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     }
 
     private async Task BaixarPastaAsync(string categoria, Uri raiz, Uri url, string local,
-        CancellationToken cancelamento, List<ItemWebMan>? itens = null, AtualizacaoSave? save = null)
+        CancellationToken cancelamento, List<ItemWebMan>? itens = null, AtualizacaoSave? save = null,
+        OrganizadorTrofeus? trofeus = null)
     {
         if (!_pastasVisitadas.Add(url.AbsoluteUri))
             return;
@@ -144,16 +146,24 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         }
 
         save?.RegistrarListagem(url, local, itens);
-        await BaixarItensAsync(categoria, raiz, local, itens, cancelamento, save);
+        await BaixarItensAsync(categoria, raiz, local, itens, cancelamento, save, trofeus);
     }
 
     private async Task BaixarItensAsync(string categoria, Uri raiz, string pasta,
-        IEnumerable<ItemWebMan> itens, CancellationToken cancelamento, AtualizacaoSave? save = null)
+        IEnumerable<ItemWebMan> itens, CancellationToken cancelamento, AtualizacaoSave? save = null,
+        OrganizadorTrofeus? trofeus = null)
     {
+        OrganizadorSaves? organizador = null;
         try
         {
             if (save == null)
                 Directory.CreateDirectory(pasta);
+            trofeus?.OrganizarExistentes(resumo, cancelamento);
+            if (categoria == "Save" && save == null)
+            {
+                organizador = new OrganizadorSaves(pasta, raiz.Segments[^2].TrimEnd('/'), config.LimiteQuarentena);
+                organizador.OrganizarExistentes(resumo, cancelamento);
+            }
         }
         catch (Exception ex) when (FalhaDeItem(ex))
         {
@@ -184,9 +194,10 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             {
                 if (item.Pasta)
                 {
-                    if (categoria == "Save" && save == null)
+                    if (organizador != null)
                     {
                         var perfil = raiz.Segments[^2].TrimEnd('/');
+                        caminho = organizador.Localizar(item.Nome);
                         using var jogo = new AtualizacaoSave(caminho, perfil, config.LimiteQuarentena);
                         var falhas = resumo.Falhas;
                         await BaixarPastaAsync(categoria, item.Url, item.Url, jogo.Atual, cancelamento, save: jogo);
@@ -202,8 +213,24 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                             }
                             // O guia fica ao lado das versões, nunca nos dados de uma versão.
                             if (Directory.Exists(caminho) && (!jogo.TemCopia || jogo.Atual != caminho))
+                            {
+                                caminho = organizador.Agrupar(caminho);
+                                var titulo = Path.GetDirectoryName(caminho)!;
+                                if (titulo != pasta)
+                                    GravarGuia(titulo, GuiasRestauracao.Jogo);
                                 GravarGuia(caminho, () => GuiasRestauracao.Save(item.Url, perfil));
+                            }
                         }
+                    }
+                    else if (trofeus != null)
+                    {
+                        var colecao = OrganizadorTrofeus.EhColecao(item.Nome);
+                        if (colecao)
+                            caminho = trofeus.Localizar(item.Nome);
+                        await BaixarPastaAsync(categoria, item.Url, item.Url, caminho, cancelamento);
+                        // Uma coleção nova só tem título depois de receber os metadados.
+                        if (colecao && Directory.Exists(caminho))
+                            trofeus.Agrupar(caminho);
                     }
                     else
                         await BaixarPastaAsync(categoria, raiz, item.Url, caminho, cancelamento, save: save);

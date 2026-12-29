@@ -22,6 +22,8 @@ public sealed class GuiasRestauracaoTests : IDisposable
         Assert.Contains("Protegido", texto);
         Assert.Contains("Quarentena", texto);
         Assert.Contains("DIAGNOSTICO.txt", texto);
+        Assert.Contains("DD_MM_AAAA - HH_MM_SS", texto);
+        Assert.DoesNotContain("milissegundo", texto);
     }
 
     [Fact]

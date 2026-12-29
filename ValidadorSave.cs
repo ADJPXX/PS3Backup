@@ -10,7 +10,7 @@ internal static class ValidadorSave
     public static List<string> Verificar(string pasta, IEnumerable<string> anteriores, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!SfoValido(Path.Combine(pasta, "PARAM.SFO")))
+        if (!LerSfo(Path.Combine(pasta, "PARAM.SFO"), out _))
             throw new InvalidDataException("PARAM.SFO ausente, truncado ou com estrutura inválida.");
 
         var versoes = anteriores.TakeLast(3).ToArray();
@@ -55,8 +55,9 @@ internal static class ValidadorSave
         return suspeitas;
     }
 
-    private static bool SfoValido(string caminho)
+    internal static bool LerSfo(string caminho, out string? titulo)
     {
+        titulo = null;
         if (!File.Exists(caminho))
             return false;
 
@@ -75,6 +76,7 @@ internal static class ValidadorSave
             return false;
 
         var nomes = new HashSet<string>(StringComparer.Ordinal);
+        string? nomeJogo = null;
         for (int i = 0; i < quantidade; i++)
         {
             int entrada = 20 + 16 * i;
@@ -88,9 +90,19 @@ internal static class ValidadorSave
                 return false;
             var texto = bytes.AsSpan((int)chave, (int)(dados - chave));
             var fim = texto.IndexOf((byte)0);
-            if (fim is <= 0 or > 255 || !nomes.Add(System.Text.Encoding.ASCII.GetString(texto[..fim])))
+            if (fim is <= 0 or > 255)
                 return false;
+            var nome = System.Text.Encoding.ASCII.GetString(texto[..fim]);
+            if (!nomes.Add(nome))
+                return false;
+            if (nome == "TITLE" && tipo == 0x0204 && tamanho is > 0 and <= 4096)
+            {
+                var valor = bytes.AsSpan((int)inicio, (int)tamanho);
+                var terminador = valor.IndexOf((byte)0);
+                nomeJogo = System.Text.Encoding.UTF8.GetString(terminador < 0 ? valor : valor[..terminador]);
+            }
         }
+        titulo = nomeJogo;
         return true;
     }
 

@@ -45,7 +45,7 @@ internal sealed class Configuracao
         if (config.TimeoutSegundos is <= 0 or > maximoSegundos)
             throw new InvalidDataException($"TimeoutSegundos deve estar entre 1 e {maximoSegundos}.");
         if (config.LimiteQuarentena is < 1 or > 100)
-            throw new InvalidDataException("LimiteQuarentena deve estar entre 1 e 100 por jogo.");
+            throw new InvalidDataException("LimiteQuarentena deve estar entre 1 e 100 por pasta de save.");
 
         var raiz = new Uri(config.EnderecoPS3, "/dev_hdd0/");
         if (config.ArquivosWebMan is not { Length: > 0 } || config.ArquivosWebMan.Any(rota =>

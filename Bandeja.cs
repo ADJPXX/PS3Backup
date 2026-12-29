@@ -23,8 +23,7 @@ internal sealed class Bandeja : ApplicationContext
         _menu.Items.AddRange([_estado, _proximo, new ToolStripSeparator(), _agora]);
         _proteger.Click += ProtegerAsync;
         _menu.Items.Add(_proteger);
-        _menu.Items.Add("Abrir pasta raiz dos backups", null, (_, _) => AbrirPasta(raiz: true));
-        _menu.Items.Add("Abrir pasta de saves", null, (_, _) => AbrirPasta(raiz: false));
+        _menu.Items.Add("Abrir pasta raiz dos backups", null, (_, _) => AbrirPasta());
         _menu.Items.Add("Abrir configuração", null, (_, _) => Abrir(Configuracao.CaminhoPadrao()));
         _menu.Items.Add("Abrir registro", null, (_, _) => Abrir(RegistroBackup.Caminho));
         _menu.Items.Add(new ToolStripSeparator());
@@ -181,7 +180,7 @@ internal sealed class Bandeja : ApplicationContext
             using var seletor = new FolderBrowserDialog
             {
                 InitialDirectory = saves,
-                Description = "Escolha a pasta com a data de uma versão que você já carregou no jogo",
+                Description = "Abra o jogo, depois o save e escolha a data de uma versão que você já carregou",
                 UseDescriptionForTitle = true,
                 ShowNewFolderButton = false
             };
@@ -212,13 +211,13 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    private static void AbrirPasta(bool raiz)
+    private static void AbrirPasta(string? categoria = null)
     {
         try
         {
             var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
-            var pasta = raiz ? config.PastaRaiz : Path.Combine(config.PastaRaiz, "Save");
-            if (raiz)
+            var pasta = categoria == null ? config.PastaRaiz : Path.Combine(config.PastaRaiz, categoria);
+            if (categoria == null)
                 Directory.CreateDirectory(pasta);
             if (!Directory.Exists(pasta))
                 throw new DirectoryNotFoundException($"Pasta indisponível em {pasta}.");
