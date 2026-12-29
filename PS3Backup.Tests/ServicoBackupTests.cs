@@ -39,7 +39,8 @@ public sealed class ServicoBackupTests : IDisposable
         Assert.Equal([Save, Save + "Jogo/", Save + "Jogo/Dados/", Save + "Jogo/Dados/PARAM.SFO",
             Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", "/dev_hdd0/tmp/", WebMan], _pedidos);
         Assert.Equal(["Save", "Trophy", "WebMan"], _pasta.GetDirectories().Select(d => d.Name).Order());
-        Assert.Equal("save", Ler("Save/Jogo/Dados/PARAM.SFO"));
+        var versao = Assert.Single(Directory.GetDirectories(Path.Combine(_pasta.FullName, "Save", "Jogo")));
+        Assert.Equal("save", File.ReadAllText(Path.Combine(versao, "Dados", "PARAM.SFO")));
         Assert.Equal("trofeu", Ler("Trophy/NPWR/TROPUSR.DAT"));
         Assert.Equal("wm", Ler("WebMan/wm_config.bin"));
         Assert.Equal((3, 0, 12L), (resumo.Arquivos, resumo.Falhas, resumo.Bytes));

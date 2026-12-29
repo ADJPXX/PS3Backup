@@ -68,7 +68,7 @@ public static class Program
     }
 
     internal static async Task<ResumoBackup> ExecutarBackupAsync(HttpClient http, string arquivo,
-        CancellationToken cancelamento)
+        CancellationToken cancelamento, bool somenteSaves = false)
     {
         var tempo = Stopwatch.StartNew();
         var resumo = new ResumoBackup();
@@ -78,7 +78,7 @@ public static class Program
             var configuracao = Configuracao.Carregar(arquivo);
             var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(configuracao.TimeoutSegundos));
             var servico = new ServicoBackup(configuracao, cliente, resumo);
-            await servico.ExecutarAsync(cancelamento);
+            await servico.ExecutarAsync(cancelamento, somenteSaves);
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException
                                    or IOException or UnauthorizedAccessException or NotSupportedException)
@@ -88,7 +88,8 @@ public static class Program
         finally
         {
             Console.WriteLine($"\nResumo | {resumo.Arquivos} arquivo(s) baixado(s) | " +
-                              $"{resumo.Inalterados} inalterado(s) | {resumo.Falhas} falha(s) | " +
+                              $"{resumo.Inalterados} inalterado(s) | {resumo.VersoesSalvas} cópia(s) preservada(s) | " +
+                              $"{resumo.Falhas} falha(s) | " +
                               $"{resumo.Bytes:N0} bytes transferidos | Tempo decorrido: {tempo.Elapsed:hh\\:mm\\:ss\\.fff}");
         }
         return resumo;

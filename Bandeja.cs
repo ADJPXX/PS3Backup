@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace PS3Backup;
 
@@ -18,6 +19,7 @@ internal sealed class Bandeja : ApplicationContext
     {
         _http = http;
         _menu.Items.AddRange([_estado, _proximo, new ToolStripSeparator(), _agora]);
+        _menu.Items.Add("Abrir pasta de saves", null, (_, _) => AbrirSaves());
         _menu.Items.Add("Abrir configuração", null, (_, _) => Abrir(Configuracao.CaminhoPadrao()));
         _menu.Items.Add("Abrir registro", null, (_, _) => Abrir(RegistroBackup.Caminho));
         _menu.Items.Add(new ToolStripSeparator());
@@ -60,18 +62,25 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    private async Task FazerBackupAsync(CancellationToken cancelamento)
+    private async Task FazerBackupAsync(CancellationToken cancelamento, bool somenteSaves)
     {
         _agora.Enabled = false;
         _proximo.Visible = false;
-        _estado.Text = "Backup em andamento…";
-        _icone.Text = "PS3Backup | Backup em andamento";
+        _estado.Text = somenteSaves ? "Verificando saves…" : "Verificando todas as categorias…";
+        _icone.Text = $"PS3Backup | {_estado.Text}";
         try
         {
-            var (resumo, comRegistro) = await Task.Run(() => ExecutarComRegistroAsync(cancelamento), cancelamento);
-            _estado.Text = resumo.Falhas == 0
-                ? $"{DateTime.Now:HH:mm} | {resumo.Arquivos} baixados, {resumo.Inalterados} inalterados"
-                : $"{DateTime.Now:HH:mm} | {resumo.Falhas} falha(s)";
+            var (resumo, comRegistro) = await Task.Run(
+                () => ExecutarComRegistroAsync(cancelamento, somenteSaves), cancelamento);
+            var escopo = somenteSaves ? "Saves" : "Todas as categorias";
+            _estado.Text = $"{DateTime.Now:HH:mm} | {escopo} | {resumo.Arquivos} baixado(s), " +
+                           $"{resumo.Inalterados} inalterado(s)";
+            if (resumo.VersoesSalvas > 0)
+                _estado.Text += resumo.VersoesSalvas == 1
+                    ? " | 1 versão preservada"
+                    : $" | {resumo.VersoesSalvas} versões preservadas";
+            if (resumo.Falhas > 0)
+                _estado.Text += $" | {resumo.Falhas} falha(s)";
             if (!comRegistro)
                 _estado.Text += " | Registro indisponível";
         }
@@ -86,13 +95,15 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    private async Task<(ResumoBackup Resumo, bool ComRegistro)> ExecutarComRegistroAsync(CancellationToken cancelamento)
+    private async Task<(ResumoBackup Resumo, bool ComRegistro)> ExecutarComRegistroAsync(
+        CancellationToken cancelamento, bool somenteSaves)
     {
         using var registro = RegistroBackup.TentarAbrir();
-        Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Iniciando backup");
+        var escopo = somenteSaves ? "saves" : "todas as categorias";
+        Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Verificando {escopo}");
         try
         {
-            var resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento);
+            var resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento, somenteSaves);
             return (resumo, registro != null);
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
@@ -107,7 +118,7 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    private async Task AguardarAsync(TimeSpan espera, CancellationToken cancelamento)
+    private async Task<bool> AguardarAsync(TimeSpan espera, CancellationToken cancelamento)
     {
         // Cada espera aceita um único clique, mesmo se ele coincidir com o horário automático.
         using var agora = new SemaphoreSlim(0, 1);
@@ -117,19 +128,36 @@ internal sealed class Bandeja : ApplicationContext
             agora.Release();
         }
 
-        _proximo.Text = $"Próximo backup às {DateTime.Now + espera:HH:mm:ss}";
+        _proximo.Text = $"Próxima verificação às {DateTime.Now + espera:HH:mm:ss}";
         _proximo.Visible = true;
         _icone.Text = $"PS3Backup | {_proximo.Text}";
         _agora.Click += Antecipar;
         _agora.Enabled = true;
         try
         {
-            await agora.WaitAsync(espera, cancelamento);
+            return await agora.WaitAsync(espera, cancelamento);
         }
         finally
         {
             _agora.Enabled = false;
             _agora.Click -= Antecipar;
+        }
+    }
+
+    private static void AbrirSaves()
+    {
+        try
+        {
+            var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
+            var pasta = Path.Combine(config.PastaRaiz, "Save");
+            if (!Directory.Exists(pasta))
+                throw new DirectoryNotFoundException($"Pasta de saves indisponível em {pasta}.");
+            Process.Start(new ProcessStartInfo(pasta) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex) when (ex is Win32Exception or JsonException or InvalidDataException or ArgumentException
+                                   or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            MessageBox.Show(ex.Message, "PS3Backup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

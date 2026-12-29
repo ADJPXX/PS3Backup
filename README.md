@@ -4,11 +4,32 @@ Aplicativo para Windows em .NET 10 que copia saves, troféus e configurações d
 
 ## Uso
 
-Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Ele inicia o primeiro backup imediatamente e repete a cada 10 minutos enquanto estiver aberto. Para usar novamente após reiniciar o Windows, abra o executável.
+Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Na abertura ele verifica todas as categorias. Depois verifica os saves a cada 5 minutos e os troféus e configurações a cada 10 minutos. Para usar novamente após reiniciar o Windows, abra o executável.
 
 Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`.
 
-O intervalo é contado entre os inícios das cópias. Se uma cópia durar mais de 10 minutos, os horários vencidos são pulados. **Fazer backup agora** antecipa o próximo ciclo e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
+Os intervalos contam entre os inícios das verificações. Se uma cópia demorar, o programa pula os horários vencidos e evita sobreposições. **Fazer backup agora** verifica todas as categorias e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
+
+## Histórico dos saves
+
+**Ao atualizar**, selecione **Sair** na bandeja antes de abrir o novo executável. A primeira verificação bem-sucedida de cada jogo organiza o backup existente como a primeira versão. Ela preserva os dados locais e usa a data da pasta antiga. Use a versão nova do aplicativo para trabalhar com essa estrutura.
+
+Clique em **Abrir pasta de saves** na bandeja. Dentro de `Save`, cada pasta de jogo mantém até três cópias completas. Com vários perfis, o ID do perfil vem antes do jogo. As datas das novas pastas indicam a hora local em que o computador concluiu a cópia. Mantenha o arquivo de controle `.versoes.json` junto delas.
+
+Por exemplo, após quatro alterações detectadas às 15h, 15h05, 15h10 e 15h15, ficam estas três versões do mesmo jogo.
+
+```text
+Save\BLUS31493GAMEPROGRESSION\
+  2026-12-29_15-05-00-000\
+  2026-12-29_15-10-00-000\
+  2026-12-29_15-15-00-000\
+```
+
+O aplicativo consulta as listagens HTTP enquanto está aberto. Se houver várias gravações entre duas consultas, só a última disponível poderá ser copiada. Cada pasta de save tem seu próprio histórico. Troféus e configurações continuam com a cópia incremental atual.
+
+O programa prepara os arquivos alterados em uma pasta temporária. Se só a data mudou e os bytes são iguais, o histórico fica intacto. Ao atualizar um save existente, ele confere novamente as listagens do jogo que mudou, junta os arquivos inalterados da cópia local e só remove a versão mais antiga depois que a nova está pronta. Uma falha de transferência, uma listagem instável ou um arquivo antes preenchido que agora está vazio impede essa atualização. Se faltar um componente antigo ao montar a nova versão, o programa preserva as cópias anteriores e registra o problema.
+
+**Recuperação.** Escolha a pasta anterior ao travamento e copie todo o conteúdo para um local separado, sem misturar arquivos de versões diferentes. Para guardar indefinidamente uma versão que o jogo conseguiu abrir, copie-a para fora da árvore de backup. A verificação de integridade da transferência não garante que o jogo carregue o save. Três gravações corrompidas diferentes podem substituir as três boas na rotação.
 
 ## Configuração e detecção do PS3
 

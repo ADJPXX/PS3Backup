@@ -152,14 +152,128 @@ public sealed class IncrementalTests : IDisposable
         var alterado = await ExecutarAsync(pasta, _ => "bbbb", Linha("dados", "22:31"));
         Assert.Equal([Save + "Jogo/dados"], _downloads);
         Assert.Equal(1, alterado.Arquivos);
-        Assert.Equal("bbbb", File.ReadAllText(Local("Jogo/dados")));
+        Assert.Equal("bbbb", LerJogo("dados"));
+    }
+
+    private const string Jogo = """<tr><td><a class="d" href="Jogo/">Jogo</a></td></tr>""";
+    private string Historico => Local("Jogo");
+    private string[] Versoes => System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(Historico,
+        ".versoes.json")))!["Pastas"]!.AsArray().Select(n => Path.Combine(Historico, n!.GetValue<string>())).ToArray();
+
+    [Fact]
+    public async Task PreservaUmaVersaoCompletaPorMudancaDeConteudo()
+    {
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("icone"));
+        var mudanca = Linha("dados", "22:31") + Linha("icone");
+        await ExecutarAsync(Jogo, _ => "novo", mudanca);
+
+        Assert.Equal([Save + "Jogo/dados"], _downloads);
+        Assert.Equal(2, Versoes.Length);
+        var versao = Versoes[0];
+        Assert.Equal("bom!", File.ReadAllText(Path.Combine(versao, "dados")));
+        Assert.Equal("bom!", File.ReadAllText(Path.Combine(versao, "icone")));
+        Assert.Equal("novo", LerJogo("dados"));
+        Assert.Equal("bom!", LerJogo("icone"));
+
+        await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:32") + Linha("icone"));
+        Assert.Equal(2, Directory.GetDirectories(Historico).Length);
+        await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:32") + Linha("icone"));
+        Assert.Empty(_downloads);
+        Assert.Equal(2, Directory.GetDirectories(Historico).Length);
+    }
+
+    [Theory]
+    [InlineData("x", 4)]
+    [InlineData("", 0)]
+    public async Task FalhaNoSegundoArquivoPreservaTodoOSaveEOIndice(string corpo, int tamanho)
+    {
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("param"));
+        var anterior = File.ReadAllBytes(Indice);
+        var resultado = await ExecutarAsync(Jogo, nome => nome == "Jogo/dados" ? "novo" : corpo,
+            Linha("dados", "22:31") + Linha("param", "22:31", tamanho));
+        Assert.Equal(1, resultado.Falhas);
+        Assert.Equal("bom!", LerJogo("dados"));
+        Assert.Equal("bom!", LerJogo("param"));
+        Assert.Equal(anterior, File.ReadAllBytes(Indice));
+        Assert.Single(Directory.GetDirectories(Historico));
+        Assert.Empty(_pasta.GetDirectories("*.tmp", SearchOption.AllDirectories));
+    }
+
+    private string LerJogo(string nome) => File.ReadAllText(Path.Combine(Versoes[^1], nome));
+
+    [Fact]
+    public async Task QuartaVersaoSoRemoveAMaisAntigaDepoisDaConfirmacao()
+    {
+        foreach (var hora in new[] { "15:00", "15:05", "15:10" })
+        {
+            var resumo = await ExecutarAsync(Jogo, _ => hora, Linha("dados", hora, 5));
+            Assert.Equal(1, resumo.VersoesSalvas);
+        }
+        var antes = Versoes;
+        Assert.Equal(3, antes.Length);
+        var avulsa = Directory.CreateDirectory(Path.Combine(Historico, "minha-copia"));
+        var falha = await ExecutarAsync(Jogo, _ => "x", Linha("dados", "15:15", 5));
+        Assert.Equal(1, falha.Falhas);
+        Assert.Equal(antes, Versoes);
+        Assert.All(antes, p => Assert.True(Directory.Exists(p)));
+
+        var quarta = await ExecutarAsync(Jogo, _ => "15:15", Linha("dados", "15:15", 5));
+        Assert.Equal(1, quarta.VersoesSalvas);
+        Assert.Equal(["15:05", "15:10", "15:15"], Versoes.Select(p => File.ReadAllText(Path.Combine(p, "dados"))));
+        Assert.False(Directory.Exists(antes[0]));
+        Assert.True(Directory.Exists(avulsa.FullName));
+    }
+
+    [Fact]
+    public async Task OrganizaBackupLegadoSemRebaixarOsArquivos()
+    {
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados"));
+        var original = Assert.Single(Versoes);
+        File.Move(Path.Combine(original, "dados"), Local("Jogo/dados"));
+        Directory.Delete(original);
+        File.Delete(Local("Jogo/.versoes.json"));
+        var migrado = await ExecutarAsync(Jogo, _ => throw new InvalidOperationException(), Linha("dados"));
+        Assert.Equal(0, migrado.Falhas);
+        Assert.Empty(_downloads);
+        Assert.Single(Versoes);
+        Assert.Equal("bom!", LerJogo("dados"));
+
+        await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:31"));
+        Assert.Equal(["bom!", "novo"], Versoes.Select(p => File.ReadAllText(Path.Combine(p, "dados"))));
+    }
+
+    [Fact]
+    public async Task NaoMisturaVersoesQuandoUmComponenteDesaparece()
+    {
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("PARAM.PFD"));
+        var anterior = File.ReadAllBytes(Indice);
+        var resultado = await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:31"));
+        Assert.Equal(1, resultado.Falhas);
+        Assert.Equal(0, resultado.VersoesSalvas);
+        Assert.Single(Versoes);
+        Assert.Equal("bom!", LerJogo("dados"));
+        Assert.Equal("bom!", LerJogo("PARAM.PFD"));
+        Assert.Equal(anterior, File.ReadAllBytes(Indice));
+    }
+
+    [Fact]
+    public async Task NaoPublicaEnquantoOJogoAindaEstaGravando()
+    {
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados"));
+        var anterior = File.ReadAllBytes(Indice);
+        var resultado = await ExecutarAsync(Jogo, _ => "novo", Linha("dados", "22:31"), Linha("dados", "22:32"));
+        Assert.Equal(1, resultado.Falhas);
+        Assert.Equal(0, resultado.VersoesSalvas);
+        Assert.Single(Versoes);
+        Assert.Equal("bom!", LerJogo("dados"));
+        Assert.Equal(anterior, File.ReadAllBytes(Indice));
     }
 
     private static string Linha(string nome, string hora = "22:30", int bytes = 4) =>
         $"""<tr><td><a class="w" href="{nome}">...</a></td><td>{bytes} b</td><td>30-Aug-2026 {hora}</td></tr>""";
 
     private async Task<ResumoBackup> ExecutarAsync(string linhas, Func<string, string> conteudo,
-        string? conteudoPasta = null)
+        string? conteudoPasta = null, string? segundaListagem = null)
     {
         _downloads.Clear();
         using var http = new HttpClient(new Simulador(rota =>
@@ -169,7 +283,7 @@ public sealed class IncrementalTests : IDisposable
             return rota switch
             {
                 Save => $"<table id='files'>{linhas}</table>",
-                Save + "Jogo/" => $"<table id='files'>{conteudoPasta}</table>",
+                Save + "Jogo/" => $"<table id='files'>{(_downloads.Count > 0 ? segundaListagem ?? conteudoPasta : conteudoPasta)}</table>",
                 Trophy => "<table id='files'></table>",
                 Tmp => $"<table id='files'>{Linha("wm_config.bin")}{Linha("outro.bin")}</table>",
                 Config => "conf",

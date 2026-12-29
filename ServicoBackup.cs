@@ -10,7 +10,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     private readonly HashSet<string> _pastasVisitadas = new(StringComparer.Ordinal);
     private readonly IndiceBackup _indice = new(config.PastaRaiz);
 
-    public async Task ExecutarAsync(CancellationToken cancelamento)
+    public async Task ExecutarAsync(CancellationToken cancelamento, bool somenteSaves = false)
     {
         if (_indice.TemRegistros)
             cliente.IniciarIncremental();
@@ -52,7 +52,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         Console.WriteLine($"Backup incremental em {config.PastaRaiz}");
         try
         {
-            await ExecutarCategoriasAsync(conexao, cancelamento);
+            await ExecutarCategoriasAsync(conexao, cancelamento, somenteSaves);
         }
         catch (ConexaoInterrompidaException ex)
         {
@@ -71,11 +71,13 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         }
     }
 
-    private async Task ExecutarCategoriasAsync(ConexaoPS3 conexao, CancellationToken cancelamento)
+    private async Task ExecutarCategoriasAsync(ConexaoPS3 conexao, CancellationToken cancelamento, bool somenteSaves)
     {
         var endereco = conexao.Endereco;
         foreach (var (categoria, pastaRemota) in new[] { ("Save", "savedata"), ("Trophy", "trophy") })
         {
+            if (somenteSaves && categoria != "Save")
+                return;
             foreach (var perfil in config.Perfis)
             {
                 var raiz = new Uri(endereco, $"/dev_hdd0/home/{perfil}/{pastaRemota}/");
@@ -116,7 +118,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     }
 
     private async Task BaixarPastaAsync(string categoria, Uri raiz, Uri url, string local,
-        CancellationToken cancelamento, List<ItemWebMan>? itens = null)
+        CancellationToken cancelamento, List<ItemWebMan>? itens = null, AtualizacaoSave? save = null)
     {
         if (!_pastasVisitadas.Add(url.AbsoluteUri))
             return;
@@ -136,15 +138,17 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             }
         }
 
-        await BaixarItensAsync(categoria, raiz, local, itens, cancelamento);
+        save?.RegistrarListagem(url, local, itens);
+        await BaixarItensAsync(categoria, raiz, local, itens, cancelamento, save);
     }
 
     private async Task BaixarItensAsync(string categoria, Uri raiz, string pasta,
-        IEnumerable<ItemWebMan> itens, CancellationToken cancelamento)
+        IEnumerable<ItemWebMan> itens, CancellationToken cancelamento, AtualizacaoSave? save = null)
     {
         try
         {
-            Directory.CreateDirectory(pasta);
+            if (save == null)
+                Directory.CreateDirectory(pasta);
         }
         catch (Exception ex) when (FalhaDeItem(ex))
         {
@@ -158,6 +162,12 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         {
             cancelamento.ThrowIfCancellationRequested();
             var caminho = Path.Combine(pasta, item.Nome);
+            if (categoria == "Save" && save == null &&
+                item.Nome.EndsWith(HistoricoSave.SufixoMigracao, StringComparison.OrdinalIgnoreCase))
+            {
+                resumo.RegistrarFalha(categoria, $"Nome reservado para o histórico local em {caminho}.");
+                continue;
+            }
             if (!destinos.TryAdd(item.Nome, item.Url))
             {
                 if (destinos[item.Nome] != item.Url)
@@ -165,20 +175,35 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 continue;
             }
 
-            if (item.Pasta)
-            {
-                await BaixarPastaAsync(categoria, raiz, item.Url, caminho, cancelamento);
-                continue;
-            }
-
             try
             {
+                if (item.Pasta)
+                {
+                    if (categoria == "Save" && save == null)
+                    {
+                        var perfil = raiz.Segments[^2].TrimEnd('/');
+                        using var jogo = new AtualizacaoSave(caminho, perfil);
+                        var falhas = resumo.Falhas;
+                        await BaixarPastaAsync(categoria, raiz, item.Url, jogo.Atual, cancelamento, save: jogo);
+                        if (resumo.Falhas == falhas)
+                            await jogo.ConfirmarAsync(cliente, raiz, _indice, resumo, cancelamento);
+                    }
+                    else
+                        await BaixarPastaAsync(categoria, raiz, item.Url, caminho, cancelamento, save: save);
+                    continue;
+                }
+
                 if (await _indice.EstaAtualizadoAsync(item, caminho, cancelamento))
                 {
                     resumo.RegistrarInalterado();
                     continue;
                 }
                 Console.WriteLine($"[{categoria}] Baixando {caminho}");
+                if (save != null)
+                {
+                    resumo.RegistrarDownload(await save.ReceberAsync(cliente, item, caminho, cancelamento));
+                    continue;
+                }
                 var inicioCopia = DateTime.UtcNow;
                 var bytes = await cliente.BaixarArquivoAsync(item, caminho, cancelamento);
                 resumo.RegistrarDownload(bytes);
