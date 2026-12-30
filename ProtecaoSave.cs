@@ -2,6 +2,7 @@
 
 internal sealed class ProtecaoSave
 {
+    private readonly HistoricoSave _historico;
     private readonly HistoricoSave _protegido;
     public string Versao { get; }
     public string? Anterior => _protegido.TemCopia ? _protegido.Atual : null;
@@ -29,11 +30,11 @@ internal sealed class ProtecaoSave
             ancestral = Path.Combine(ancestral, parte);
             HistoricoSave.ExigirPastaNormal(ancestral);
         }
-        var historico = new HistoricoSave(jogo, perfil);
-        if (!historico.Versoes.Contains(Versao, StringComparer.OrdinalIgnoreCase))
+        _historico = new HistoricoSave(jogo, perfil);
+        if (!_historico.Versoes.Contains(Versao, StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException("Selecione uma das versões datadas do histórico normal do jogo.");
 
-        _protegido = historico.AbrirProtegido();
+        _protegido = _historico.AbrirProtegido();
         if (_protegido.Versoes.Any(v => Path.GetFileName(v) == Path.GetFileName(Versao)))
             throw new InvalidDataException("Esta versão já está protegida.");
     }
@@ -43,6 +44,8 @@ internal sealed class ProtecaoSave
         if (Anterior != null && !substituir)
             throw new InvalidOperationException("A substituição da versão protegida precisa ser confirmada.");
 
+        token.ThrowIfCancellationRequested();
+        _historico.ConferirControle();
         var temporaria = Path.Combine(Path.GetDirectoryName(Versao)!, $".{Guid.NewGuid():N}.tmp");
         try
         {
@@ -51,6 +54,7 @@ internal sealed class ProtecaoSave
             if (avisos.Count > 0)
                 throw new InvalidDataException("A cópia não foi protegida. " + string.Join(" ", avisos));
             token.ThrowIfCancellationRequested();
+            _historico.ConferirControle();
             _protegido.Publicar(temporaria, Path.GetFileName(Versao));
             // Só o comando manual e confirmado pode remover uma cópia protegida.
             if (substituir)

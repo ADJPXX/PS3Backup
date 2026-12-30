@@ -12,8 +12,13 @@ public static class Program
     {
         bool umaVez = args is ["--uma-vez"] or ["--once"];
         bool organizar = args is ["--organizar-saves" or "--organizar-trofeus"];
-        if (umaVez || organizar)
+        if (args.Length > 0)
             AttachConsole(uint.MaxValue);
+        if (args.Length > 0 && !umaVez && !organizar)
+        {
+            Console.Error.WriteLine("Uso: PS3Backup.exe [--uma-vez | --organizar-saves | --organizar-trofeus]");
+            return 2;
+        }
 
         // O mesmo bloqueio cobre o modo de bandeja e as execuções avulsas.
         using var instancia = new Mutex(false, @"Local\PS3Backup", out bool primeira);
@@ -25,7 +30,7 @@ public static class Program
         }
 
         if (organizar)
-            return OrganizarLocalmente(trofeus: args[0] == "--organizar-trofeus");
+            return OrganizarLocalmente(Configuracao.CaminhoPadrao(), trofeus: args[0] == "--organizar-trofeus");
 
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
@@ -45,16 +50,18 @@ public static class Program
     private static extern bool AttachConsole(uint processo);
 
     // A organização local também pode ser executada com o console desligado.
-    private static int OrganizarLocalmente(bool trofeus)
+    internal static int OrganizarLocalmente(string arquivo, bool trofeus)
     {
         try
         {
-            var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
+            var config = Configuracao.Carregar(arquivo);
             var resumo = new ResumoBackup();
             var raiz = Path.Combine(config.PastaRaiz, trofeus ? "Trophy" : "Save");
             if (!Directory.Exists(raiz))
                 return 0;
             HistoricoSave.ExigirPastaNormal(raiz);
+            if (trofeus)
+                OrganizadorTrofeus.ConferirPerfil(raiz, config.Perfis);
             foreach (var perfil in config.Perfis)
             {
                 var pasta = config.Perfis.Length > 1 ? Path.Combine(raiz, perfil) : raiz;

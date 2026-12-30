@@ -19,8 +19,16 @@ internal static class WebManParser
     public static IEnumerable<ItemWebMan> Listar(string html, Uri urlAtual, Uri raiz,
         bool confirmarWebMan = false)
     {
-        var documento = new HtmlAgilityPack.HtmlDocument { OptionFixNestedTags = true };
-        documento.LoadHtml(html);
+        var documento = new HtmlAgilityPack.HtmlDocument { OptionFixNestedTags = true, OptionMaxNestedChildNodes = 256 };
+        try
+        {
+            documento.LoadHtml(html);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException || ex.GetType() == typeof(Exception))
+        {
+            // O HtmlAgilityPack lança Exception ao atingir o limite de aninhamento.
+            throw new InvalidDataException("Listagem inválida ou com aninhamento excessivo.", ex);
+        }
 
         var baseHref = documento.DocumentNode.SelectSingleNode("//head//base[@href]");
         var baseUri = urlAtual;
@@ -30,7 +38,8 @@ internal static class WebManParser
         var tabela = documento.DocumentNode.SelectSingleNode("//table[@id='files']")
             ?? throw new InvalidDataException("Resposta do webMAN sem a tabela de arquivos.");
 
-        if (confirmarWebMan && !html.Contains("webMAN", StringComparison.OrdinalIgnoreCase)
+        // O nome de um arquivo na tabela não identifica o servidor encontrado.
+        if (confirmarWebMan && !html.AsSpan(0, tabela.StreamPosition).Contains("webMAN", StringComparison.OrdinalIgnoreCase)
             && (baseHref == null || LerHref(baseHref).Length == 0 || baseUri != urlAtual))
             throw new InvalidDataException("Não foi possível confirmar o webMAN neste endereço.");
 
@@ -56,8 +65,9 @@ internal static class WebManParser
                 if (!pasta && destino.AbsolutePath.EndsWith('/'))
                     continue;
 
-                if (pasta && !destino.AbsolutePath.EndsWith('/'))
-                    destino = new Uri(destino.AbsoluteUri + "/");
+                if (pasta && !destino.AbsolutePath.EndsWith('/') &&
+                    !Uri.TryCreate(destino.AbsoluteUri + "/", UriKind.Absolute, out destino))
+                    continue;
 
                 if (destino == raiz || destino == urlAtual)
                     continue;
@@ -85,7 +95,8 @@ internal static class WebManParser
         {
             if (string.IsNullOrWhiteSpace(valor))
                 continue;
-            var resultado = Regex.Match(HtmlEntity.DeEntitize(valor), @"^\s*([0-9]+(?:[,.][0-9]{3})*)\s+(?:[bB]|bytes)\b");
+            var resultado = Regex.Match(HtmlEntity.DeEntitize(valor), @"^\s*([0-9]+(?:[,.][0-9]{3})*)\s+(?:b|bytes)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (resultado.Success && long.TryParse(resultado.Groups[1].Value.Replace(",", "").Replace(".", ""),
                     NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
                 return bytes;
@@ -96,7 +107,10 @@ internal static class WebManParser
     private static DateTime? LerData(HtmlNode linha)
     {
         var texto = linha.SelectSingleNode("./td[3]")?.InnerText;
-        return DateTime.TryParseExact(texto?.Trim(), ["d-MMM-yyyy HH:mm", "d-MMM-yyyy HH:mm:ss"],
+        if (string.IsNullOrWhiteSpace(texto))
+            return null;
+        return DateTime.TryParseExact(HtmlEntity.DeEntitize(texto).Replace('\u00a0', ' ').Trim(),
+            ["d-MMM-yyyy HH:mm", "d-MMM-yyyy HH:mm:ss"],
             CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var data) ? data : null;
     }
 
@@ -105,18 +119,33 @@ internal static class WebManParser
 
     public static bool NoEscopo(Uri raiz, Uri destino)
     {
-        if (!raiz.AbsolutePath.EndsWith('/') || !destino.IsAbsoluteUri ||
+        if (!raiz.IsAbsoluteUri || !raiz.AbsolutePath.EndsWith('/') || !destino.IsAbsoluteUri ||
             destino.Scheme != raiz.Scheme || destino.Host != raiz.Host ||
             destino.Port != raiz.Port || destino.UserInfo != "" || destino.Query != "" || destino.Fragment != "" ||
+            destino.AbsolutePath.Contains("//", StringComparison.Ordinal) ||
             !destino.AbsolutePath.StartsWith(raiz.AbsolutePath, StringComparison.Ordinal))
             return false;
 
         // A raiz termina em '/'. Rejeita também comandos relativos e separadores codificados.
         foreach (var segmento in destino.AbsolutePath.Split('/'))
         {
-            var nome = Uri.UnescapeDataString(segmento);
-            if (nome is "." or ".." || nome.IndexOfAny(['/', '\\', '\0']) >= 0 || Comandos.Contains(nome))
-                return false;
+            var nome = segmento;
+            // Confere ainda as formas duplamente codificadas sem alterar o nome do arquivo.
+            for (int nivel = 0; ; nivel++)
+            {
+                int fim = nome.AsSpan().IndexOfAny('?', '#', ';');
+                if (nome is "." or ".." || nome.AsSpan().IndexOfAny('/', '\\', '\0') >= 0 ||
+                    Comandos.Contains(fim < 0 ? nome : nome[..fim]))
+                    return false;
+                if (!nome.Contains('%'))
+                    break;
+                var decodificado = Uri.UnescapeDataString(nome);
+                if (decodificado == nome)
+                    break;
+                if (nivel == 3)
+                    return false;
+                nome = decodificado;
+            }
         }
         return true;
     }

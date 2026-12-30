@@ -6,7 +6,12 @@ namespace PS3Backup;
 internal sealed class Configuracao
 {
     public required Uri EnderecoPS3 { get; init; }
-    public required string PastaRaiz { get; init; }
+    public required string PastaRaiz
+    {
+        get;
+        init => field = !string.IsNullOrEmpty(value) && Path.IsPathFullyQualified(value)
+            ? Path.GetFullPath(value) : value;
+    }
     public required string[] Perfis { get; init; }
     public required int TimeoutSegundos { get; init; }
     public int LimiteQuarentena { get; init; } = 3;
@@ -26,7 +31,8 @@ internal sealed class Configuracao
             GravarJson(caminho, leitor.ReadToEnd(), sobrescrever: false);
         }
 
-        var config = JsonSerializer.Deserialize<Configuracao>(File.ReadAllText(caminho))
+        var config = JsonSerializer.Deserialize<Configuracao>(File.ReadAllText(caminho),
+            new JsonSerializerOptions { AllowDuplicateProperties = false })
             ?? throw new InvalidDataException("O arquivo appsettings.json está vazio.");
 
         if (config.EnderecoPS3 is not { IsAbsoluteUri: true, Scheme: "http" or "https",
@@ -53,6 +59,14 @@ internal sealed class Configuracao
                 !Uri.TryCreate(config.EnderecoPS3, rota, out var url) ||
                 !WebManParser.NoEscopo(raiz, url) || url.AbsolutePath.EndsWith('/')))
             throw new InvalidDataException("ArquivosWebMan deve conter caminhos de arquivos em /dev_hdd0/.");
+
+        var destinos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rota in config.ArquivosWebMan)
+        {
+            var nome = WebManParser.NomeLocal(new Uri(config.EnderecoPS3, rota));
+            if (!destinos.Add(nome))
+                throw new InvalidDataException($"Mais de uma rota em ArquivosWebMan usa o nome local {nome}.");
+        }
 
         config.Arquivo = caminho;
         return config;

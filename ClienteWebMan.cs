@@ -9,7 +9,9 @@ internal sealed class ConexaoInterrompidaException(Exception causa)
 
 internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int intervaloListagemMs = 1500)
 {
+    private const int LimiteListagem = 8 * 1024 * 1024;
     private int _intervaloMs = 200;
+    private bool _respondeu;
     private bool _conectado;
     private int _falhasConsecutivas;
     private readonly RitmoListagens _ritmo = new(intervaloListagemMs);
@@ -23,6 +25,9 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
         return Task.Delay(intervaloListagemMs == 0 ? 0 : 3000, token);
     }
 
+    private Task AguardarAsync(TimeSpan pausa, CancellationToken token) =>
+        Task.Delay(intervaloListagemMs == 0 ? 0 : (int)Math.Ceiling(pausa.TotalMilliseconds), token);
+
     public Task<string> LerPastaAsync(Uri url, CancellationToken cancelamento, bool descoberta = false) =>
         RequisitarAsync(url, LerHtmlAsync, cancelamento, descoberta);
 
@@ -30,7 +35,15 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     {
         try
         {
+            // O limite também se aplica ao IP já salvo e às respostas sem Content-Length.
+            if (conteudo.Headers.ContentLength > LimiteListagem)
+                throw new InvalidDataException("A listagem do webMAN excede 8 MiB.");
+            await conteudo.LoadIntoBufferAsync(LimiteListagem, token);
             return await conteudo.ReadAsStringAsync(token);
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            throw new InvalidDataException("A listagem do webMAN excede 8 MiB.", ex);
         }
         catch (InvalidOperationException ex)
         {
@@ -41,26 +54,37 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     public Task<long> BaixarArquivoAsync(ItemWebMan item, string caminho, CancellationToken cancelamento)
     {
         _ritmo.DesativarAceleracao();
-        return RequisitarAsync(item.Url, (conteudo, token) => GravarAsync(conteudo, caminho, item.Tamanho, token), cancelamento);
+        return RequisitarAsync(item.Url, (conteudo, token) => GravarAsync(conteudo, caminho, item, token),
+            cancelamento);
     }
 
     public Task<bool> TemConfiguracaoAsync(Uri url, CancellationToken cancelamento) =>
-        RequisitarAsync(url, (conteudo, _) => Task.FromResult(
-            conteudo.Headers.ContentType?.MediaType is "application/octet-stream" or "application/binary"
-            && conteudo.Headers.ContentLength != 0), cancelamento);
+        RequisitarAsync(url, async (conteudo, token) =>
+        {
+            if (conteudo.Headers.ContentType?.MediaType?.ToLowerInvariant() is not
+                ("application/octet-stream" or "application/binary") || conteudo.Headers.ContentLength == 0)
+                return false;
+            // Um servidor pode responder sem tamanho e encerrar a conexão sem enviar nenhum dado.
+            await using var origem = await conteudo.ReadAsStreamAsync(token);
+            return await origem.ReadAsync(new byte[1], token) > 0;
+        }, cancelamento);
 
     private async Task<T> RequisitarAsync<T>(Uri url, Func<HttpContent, CancellationToken, Task<T>> ler,
         CancellationToken cancelamento, bool descoberta = false)
     {
+        if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https") ||
+            !WebManParser.NoEscopo(new Uri(url, "/dev_hdd0/"), url))
+            throw new InvalidDataException("Requisição fora da área de arquivos do PS3.");
+
         int tentativas = descoberta ? 1 : 2;
         bool listagem = url.AbsolutePath.EndsWith('/');
         // O webMAN pode esgotar conexões mesmo com pedidos sequenciais de arquivos pequenos.
-        if (!descoberta && _conectado)
+        if (!descoberta && _respondeu)
         {
             var espera = listagem
                 ? _ritmo.EsperaRestante(Stopwatch.GetElapsedTime(_fimUltimaResposta))
                 : TimeSpan.FromMilliseconds(_intervaloMs);
-            await Task.Delay((int)Math.Ceiling(espera.TotalMilliseconds), cancelamento);
+            await AguardarAsync(espera, cancelamento);
         }
 
         for (int tentativa = 1; ; tentativa++)
@@ -72,6 +96,8 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
             {
                 var inicio = Stopwatch.GetTimestamp();
                 using var resposta = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, limite.Token);
+                // Mesmo uma pasta ausente consumiu uma conexão no webMAN.
+                _respondeu = true;
                 if (resposta.StatusCode != HttpStatusCode.OK)
                 {
                     if (!descoberta)
@@ -81,10 +107,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                 }
 
                 if (descoberta)
-                {
                     limite.CancelAfter(timeout);
-                    await resposta.Content.LoadIntoBufferAsync(8 * 1024 * 1024, limite.Token);
-                }
 
                 var resultado = await ler(resposta.Content, limite.Token);
                 if (listagem && !descoberta)
@@ -101,11 +124,14 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                 var motivo = ex is OperationCanceledException
                     ? $"Tempo limite de {timeout.TotalSeconds} s excedido."
                     : ex.Message;
-                bool queda = _conectado && !descoberta &&
-                    ex is HttpIOException or HttpRequestException { StatusCode: null } or OperationCanceledException;
+                bool queda = _conectado && !descoberta && ex is HttpIOException
+                    or HttpRequestException { StatusCode: null } or IOException { InnerException: SocketException }
+                    or OperationCanceledException;
+                bool sobrecarga = _conectado && !descoberta && ex is HttpRequestException
+                    { StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable };
                 if (tentativa == tentativas)
                 {
-                    if (queda && ++_falhasConsecutivas >= 2)
+                    if ((queda || sobrecarga) && ++_falhasConsecutivas >= 2)
                         throw new ConexaoInterrompidaException(ex);
                     if (ex is OperationCanceledException)
                         throw new TimeoutException(motivo, ex);
@@ -123,7 +149,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                     _intervaloMs = Math.Min(800, _intervaloMs * 2);
                 }
                 Console.WriteLine($"[AVISO] {url.AbsolutePath} | {motivo} Nova tentativa em {pausa.TotalSeconds} s.");
-                await Task.Delay(pausa, cancelamento);
+                await AguardarAsync(pausa, cancelamento);
             }
             finally
             {
@@ -134,6 +160,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
 
     private static bool Transitoria(Exception ex) => ex switch
     {
+        HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded } => false,
         HttpRequestException erro => erro.StatusCode is null or HttpStatusCode.RequestTimeout
             or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError,
         // Uma falha de gravação local não se resolve baixando o mesmo arquivo outra vez.
@@ -142,11 +169,14 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
         _ => false
     };
 
-    private static async Task<long> GravarAsync(HttpContent conteudo, string caminho, long? tamanho, CancellationToken token)
+    private static async Task<long> GravarAsync(HttpContent conteudo, string caminho, ItemWebMan item, CancellationToken token)
     {
+        var tamanho = item.Tamanho;
         if (string.Equals(conteudo.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
             && Path.GetExtension(caminho).ToLowerInvariant() is not (".htm" or ".html"))
             throw new InvalidDataException("O webMAN retornou uma página HTML em vez do arquivo solicitado.");
+        if (tamanho.HasValue && conteudo.Headers.ContentLength is long anunciado && anunciado != tamanho)
+            throw new InvalidDataException($"O tamanho anunciado ({anunciado}) difere da listagem ({tamanho}).");
 
         // O temporário fica no mesmo volume para que a troca do arquivo seja uma única operação.
         var temporario = Path.Combine(Path.GetDirectoryName(caminho)!, $"{Guid.NewGuid():N}.tmp");
@@ -164,6 +194,10 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                     throw new EndOfStreamException($"Download incompleto ({bytes} de {esperado} bytes).");
                 if (tamanho.HasValue && bytes != tamanho)
                     throw new InvalidDataException($"O tamanho baixado ({bytes}) difere da listagem ({tamanho}).");
+                if (bytes == 0 && item.Url.AbsolutePath == "/dev_hdd0/tmp/wm_config.bin")
+                    throw new InvalidDataException("O webMAN devolveu wm_config.bin vazio. Configuração descartada.");
+                if (bytes == 0 && new FileInfo(caminho) is { Exists: true, Length: > 0 })
+                    throw new InvalidDataException("O webMAN devolveu um arquivo vazio. Cópia anterior preservada.");
             }
 
             token.ThrowIfCancellationRequested();

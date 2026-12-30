@@ -72,15 +72,16 @@ internal sealed class Bandeja : ApplicationContext
     private async Task FazerBackupAsync(CancellationToken cancelamento, bool somenteSaves)
     {
         await _operacao.WaitAsync(cancelamento);
-        _agora.Enabled = false;
-        _proteger.Enabled = false;
-        _proximo.Visible = false;
-        _estado.Text = somenteSaves ? "Verificando saves…" : "Verificando todas as categorias…";
-        _icone.Text = $"PS3Backup | {_estado.Text}";
         try
         {
+            _agora.Enabled = false;
+            _proteger.Enabled = false;
+            _proximo.Visible = false;
+            _estado.Text = somenteSaves ? "Verificando saves…" : "Verificando todas as categorias…";
+            _icone.Text = $"PS3Backup | {_estado.Text}";
             var (resumo, comRegistro) = await Task.Run(
                 () => ExecutarComRegistroAsync(cancelamento, somenteSaves), cancelamento);
+            cancelamento.ThrowIfCancellationRequested();
             var escopo = somenteSaves ? "Saves" : "Todas as categorias";
             _estado.Text = $"{DateTime.Now:HH:mm} | {escopo} | {resumo.Arquivos} baixado(s), " +
                            $"{resumo.Inalterados} inalterado(s)";
@@ -93,7 +94,8 @@ internal sealed class Bandeja : ApplicationContext
             if (resumo.NovasQuarentenas + resumo.Rejeitadas > 0)
                 _icone.ShowBalloonTip(8000, "PS3Backup | Atenção aos saves",
                     $"{resumo.NovasQuarentenas} nova(s) cópia(s) em quarentena e {resumo.Rejeitadas} rejeitada(s). " +
-                    "Histórico preservado. Consulte o registro.", ToolTipIcon.Warning);
+                    (comRegistro ? "Histórico preservado. Consulte o registro." :
+                                   "Histórico preservado. Registro indisponível."), ToolTipIcon.Warning);
             if (resumo.Falhas > 0)
                 _estado.Text += $" | {resumo.Falhas} falha(s)";
             if (!comRegistro)
@@ -117,13 +119,13 @@ internal sealed class Bandeja : ApplicationContext
     private async Task<(ResumoBackup Resumo, bool ComRegistro)> ExecutarComRegistroAsync(
         CancellationToken cancelamento, bool somenteSaves)
     {
-        using var registro = RegistroBackup.TentarAbrir();
-        var escopo = somenteSaves ? "saves" : "todas as categorias";
-        Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Verificando {escopo}");
+        var registro = RegistroBackup.TentarAbrir();
+        ResumoBackup resumo;
         try
         {
-            var resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento, somenteSaves);
-            return (resumo, registro != null);
+            var escopo = somenteSaves ? "saves" : "todas as categorias";
+            Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Verificando {escopo}");
+            resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento, somenteSaves);
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
         {
@@ -135,15 +137,24 @@ internal sealed class Bandeja : ApplicationContext
             Console.Error.WriteLine($"[ERRO] {ex.Message}");
             throw;
         }
+        finally
+        {
+            registro?.Dispose();
+        }
+        return (resumo, registro?.Disponivel == true);
     }
 
     private async Task<bool> AguardarAsync(TimeSpan espera, CancellationToken cancelamento)
     {
         // Cada espera aceita um único clique, mesmo se ele coincidir com o horário automático.
         using var agora = new SemaphoreSlim(0, 1);
+        bool manual = false;
         void Antecipar(object? remetente, EventArgs evento)
         {
-            _agora.Enabled = false;
+            if (manual)
+                return;
+            manual = true;
+            _agora.Enabled = _proteger.Enabled = false;
             agora.Release();
         }
 
@@ -155,22 +166,31 @@ internal sealed class Bandeja : ApplicationContext
         _proteger.Enabled = true;
         try
         {
-            return await agora.WaitAsync(espera, cancelamento);
+            await agora.WaitAsync(espera, cancelamento);
         }
         finally
         {
             _agora.Enabled = false;
             _proteger.Enabled = false;
+            _proximo.Visible = false;
             _agora.Click -= Antecipar;
         }
+
+        // Se o usuário estiver protegendo uma versão, o agendador deve contar
+        // esse atraso antes de decidir entre a verificação parcial e a completa.
+        await _operacao.WaitAsync(cancelamento);
+        _operacao.Release();
+        return manual;
     }
 
     private async void ProtegerAsync(object? remetente, EventArgs evento)
     {
-        if (!_operacao.Wait(0))
+        if (_cancelamento.IsCancellationRequested || !_operacao.Wait(0))
             return;
         _agora.Enabled = false;
         _proteger.Enabled = false;
+        string mensagem;
+        var icone = MessageBoxIcon.Information;
         try
         {
             var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
@@ -184,7 +204,7 @@ internal sealed class Bandeja : ApplicationContext
                 UseDescriptionForTitle = true,
                 ShowNewFolderButton = false
             };
-            if (seletor.ShowDialog() != DialogResult.OK)
+            if (seletor.ShowDialog() != DialogResult.OK || _cancelamento.IsCancellationRequested)
                 return;
             var protecao = new ProtecaoSave(config, seletor.SelectedPath);
             var anterior = protecao.Anterior;
@@ -194,21 +214,30 @@ internal sealed class Bandeja : ApplicationContext
             if (MessageBox.Show(pergunta, "PS3Backup", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
-            var destino = await Task.Run(() => protecao.Proteger(anterior != null, _cancelamento.Token));
-            MessageBox.Show($"Cópia protegida em\n{destino}", "PS3Backup",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            var token = _cancelamento.Token;
+            var destino = await Task.Run(() => protecao.Proteger(anterior != null, token), token);
+            mensagem = $"Cópia protegida em\n{destino}";
         }
-        catch (OperationCanceledException) when (_cancelamento.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is Win32Exception or JsonException or InvalidDataException or ArgumentException
+        catch (OperationCanceledException) when (_cancelamento.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or JsonException
+                                   or InvalidDataException or ArgumentException or InvalidOperationException
                                    or IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            MessageBox.Show(ex.Message, "PS3Backup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            mensagem = ex.Message;
+            icone = MessageBoxIcon.Warning;
         }
         finally
         {
             _operacao.Release();
             _agora.Enabled = _proteger.Enabled = !_cancelamento.IsCancellationRequested && _proximo.Available;
         }
+
+        // O backup pode continuar mesmo que o usuário ainda não tenha fechado o aviso.
+        if (!_cancelamento.IsCancellationRequested)
+            MessageBox.Show(mensagem, "PS3Backup", MessageBoxButtons.OK, icone);
     }
 
     private static void AbrirPasta(string? categoria = null)

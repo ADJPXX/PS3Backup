@@ -78,10 +78,23 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         {
             if (somenteSaves && categoria != "Save")
                 return;
+            var destinoCategoria = Path.Combine(config.PastaRaiz, categoria);
+            try
+            {
+                Directory.CreateDirectory(destinoCategoria);
+                HistoricoSave.ExigirPastaNormal(destinoCategoria);
+                if (categoria == "Trophy")
+                    OrganizadorTrofeus.ConferirPerfil(destinoCategoria, config.Perfis, _indice);
+            }
+            catch (Exception ex) when (FalhaDeItem(ex))
+            {
+                resumo.RegistrarFalha(categoria, ex.Message);
+                continue;
+            }
             foreach (var perfil in config.Perfis)
             {
                 var raiz = new Uri(endereco, $"/dev_hdd0/home/{perfil}/{pastaRemota}/");
-                var local = Path.Combine(config.PastaRaiz, categoria);
+                var local = destinoCategoria;
                 if (config.Perfis.Length > 1)
                     local = Path.Combine(local, perfil);
 
@@ -90,10 +103,9 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     raiz == conexao.Pasta ? conexao.Itens : null,
                     trofeus: categoria == "Trophy" ? new OrganizadorTrofeus(local, perfil) : null);
             }
+            if (categoria == "Trophy")
+                GravarGuia(destinoCategoria, () => GuiasRestauracao.Trofeus(endereco, config.Perfis));
         }
-
-        GravarGuia(Path.Combine(config.PastaRaiz, "Trophy"),
-            () => GuiasRestauracao.Trofeus(endereco, config.Perfis));
 
         var arquivos = new List<ItemWebMan>();
         var configurados = config.ArquivosWebMan.Select(rota => new Uri(endereco, rota));
@@ -141,7 +153,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             catch (Exception ex) when (FalhaDeItem(ex))
             {
                 RegistrarErro(categoria, url, ex);
-                itens = [];
+                return;
             }
         }
 
@@ -150,7 +162,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     }
 
     private async Task BaixarItensAsync(string categoria, Uri raiz, string pasta,
-        IEnumerable<ItemWebMan> itens, CancellationToken cancelamento, AtualizacaoSave? save = null,
+        List<ItemWebMan> itens, CancellationToken cancelamento, AtualizacaoSave? save = null,
         OrganizadorTrofeus? trofeus = null)
     {
         OrganizadorSaves? organizador = null;
@@ -158,6 +170,10 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         {
             if (save == null)
                 Directory.CreateDirectory(pasta);
+            if (Directory.Exists(pasta))
+                HistoricoSave.ExigirPastaNormal(pasta);
+            if (trofeus != null && config.Perfis.Length == 1 && itens.Count > 0)
+                OrganizadorTrofeus.VincularPerfil(pasta, config.Perfis[0]);
             trofeus?.OrganizarExistentes(resumo, cancelamento);
             if (categoria == "Save" && save == null)
             {
@@ -171,22 +187,21 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             return;
         }
 
-        // Dois nomes do PS3 podem ficar iguais no Windows depois da sanitização.
-        var destinos = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in itens)
+        // Verifica todos os candidatos antes da primeira gravação no destino.
+        foreach (var grupo in itens.GroupBy(i => i.Nome, StringComparer.OrdinalIgnoreCase))
         {
             cancelamento.ThrowIfCancellationRequested();
+            var item = grupo.First();
             var caminho = Path.Combine(pasta, item.Nome);
-            if (categoria == "Save" && save == null &&
-                item.Nome.EndsWith(HistoricoSave.SufixoMigracao, StringComparison.OrdinalIgnoreCase))
+            if ((trofeus != null && OrganizadorTrofeus.NomeDeControle(item.Nome)) ||
+                (organizador != null && item.Nome.EndsWith(HistoricoSave.SufixoMigracao, StringComparison.OrdinalIgnoreCase)))
             {
                 resumo.RegistrarFalha(categoria, $"Nome reservado para o histórico local em {caminho}.");
                 continue;
             }
-            if (!destinos.TryAdd(item.Nome, item.Url))
+            if (grupo.Any(outro => outro != item))
             {
-                if (destinos[item.Nome] != item.Url)
-                    resumo.RegistrarFalha(categoria, $"Conflito de nomes em {caminho}. Ignorando {item.Url}.");
+                resumo.RegistrarFalha(categoria, $"Conflito de nomes em {caminho}. Nenhum candidato foi copiado.");
                 continue;
             }
 
@@ -237,7 +252,9 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     continue;
                 }
 
-                if (await _indice.EstaAtualizadoAsync(item, caminho, cancelamento))
+                if (File.Exists(caminho) && File.GetAttributes(caminho).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException($"Link local inesperado em {caminho}.");
+                if (save is not { TemCopia: false } && await _indice.EstaAtualizadoAsync(item, caminho, cancelamento))
                 {
                     resumo.RegistrarInalterado();
                     continue;
@@ -266,6 +283,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             return;
         try
         {
+            HistoricoSave.ExigirPastaNormal(pasta);
             GuiasRestauracao.Gravar(pasta, gerar());
         }
         catch (Exception ex) when (FalhaDeItem(ex))

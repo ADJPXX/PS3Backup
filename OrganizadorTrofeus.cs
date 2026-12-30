@@ -1,4 +1,5 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -9,14 +10,79 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
 {
     private readonly Dictionary<string, string> _locais = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _conflitos = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _guias = new(StringComparer.OrdinalIgnoreCase);
+    private const string Controle = ".perfil.json";
+    private sealed record Vinculo(string Perfil);
+
+    // Apenas o formato sem subpasta por perfil compartilha o mesmo destino
+    // para todos os usuários. Preserva esse vínculo ao alternar os formatos.
+    public static void ConferirPerfil(string raiz, string[] perfis, IndiceBackup? indice = null)
+    {
+        var arquivo = new FileInfo(Path.Combine(raiz, Controle));
+        string? anterior;
+        if (arquivo.Exists)
+        {
+            if (perfis.Length > 1)
+                return;
+            if (arquivo.Length > 1024 || arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.");
+            try
+            {
+                anterior = JsonSerializer.Deserialize<Vinculo>(File.ReadAllText(arquivo.FullName))?.Perfil;
+            }
+            catch (JsonException ex)
+            {
+                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.", ex);
+            }
+            if (anterior == null || !NomeDePerfil(anterior))
+                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.");
+        }
+        else
+        {
+            // O guia pode existir mesmo que o console não tenha enviado troféus.
+            if (!Directory.EnumerateFileSystemEntries(raiz).Any(c => !NomeDeControle(Path.GetFileName(c))))
+                return;
+            anterior = GuiasRestauracao.PerfilTrofeusAnterior(raiz);
+            if (anterior == null && perfis.Length == 1)
+                anterior = (indice ?? new IndiceBackup(Path.GetDirectoryName(raiz)!)).PerfilTrofeus();
+            if (anterior == null)
+                return;
+            VincularPerfil(raiz, anterior);
+        }
+        if (perfis.Length == 1 && anterior != perfis[0])
+            throw new InvalidDataException($"Trophy já pertence ao perfil {anterior}. " +
+                "Use a raiz original com esse perfil, configure múltiplos perfis ou escolha outra PastaRaiz.");
+    }
+
+    public static void VincularPerfil(string raiz, string perfil)
+    {
+        var arquivo = Path.Combine(raiz, Controle);
+        if (File.Exists(arquivo))
+            return;
+        var temporario = $"{arquivo}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporario, JsonSerializer.Serialize(new Vinculo(perfil)));
+            File.Move(temporario, arquivo);
+        }
+        finally
+        {
+            File.Delete(temporario);
+        }
+    }
+
+    private static bool NomeDePerfil(string nome) => nome.Length == 8 && nome.All(char.IsAsciiDigit);
+
+    public static bool NomeDeControle(string nome) => NomeDePerfil(nome) ||
+        nome.Equals(Controle, StringComparison.OrdinalIgnoreCase) ||
+        nome.Equals(GuiasRestauracao.Nome, StringComparison.OrdinalIgnoreCase);
 
     public static bool EhColecao(string id) =>
         Regex.IsMatch(id, @"^NPWR[0-9]{5}_[0-9]{2}$", RegexOptions.IgnoreCase);
 
     private static bool Reservado(string nome) => EhColecao(nome) ||
         nome.Equals("_TROPSYS_", StringComparison.OrdinalIgnoreCase) ||
-        nome.Equals(GuiasRestauracao.Nome, StringComparison.OrdinalIgnoreCase) ||
-        nome.Length == 8 && nome.All(char.IsAsciiDigit);
+        NomeDeControle(nome);
 
     public void OrganizarExistentes(ResumoBackup resumo, CancellationToken token)
     {
@@ -26,6 +92,7 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
         HistoricoSave.ExigirPastaNormal(raiz);
         _locais.Clear();
         _conflitos.Clear();
+        _guias.Clear();
         foreach (var pasta in new DirectoryInfo(raiz).EnumerateDirectories())
         {
             token.ThrowIfCancellationRequested();
@@ -106,8 +173,11 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
             }
         }
 
-        if (Path.GetFileName(pai) != alternativa)
+        if (Path.GetFileName(pai) != alternativa && !_guias.Contains(pai))
+        {
             GuiasRestauracao.Gravar(pai, GuiasRestauracao.JogoTrofeus(perfil));
+            _guias.Add(pai);
+        }
     }
 
     private static string? LerTitulo(string caminho, string id)

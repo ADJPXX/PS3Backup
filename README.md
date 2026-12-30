@@ -6,7 +6,7 @@ Aplicativo para Windows em .NET 10 que copia saves, troféus e configurações d
 
 Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Na abertura ele verifica todas as categorias. Depois verifica os saves a cada 5 minutos e os troféus e configurações a cada 10 minutos. Para usar novamente após reiniciar o Windows, abra o executável.
 
-Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`.
+Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
 
 **Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`.
 
@@ -37,6 +37,8 @@ Save\
 
 As datas seguem `DD_MM_AAAA - HH_MM_SS` no horário local do computador. O Windows reserva os dois-pontos. Se duas versões tiverem o mesmo segundo, o aplicativo escolhe o próximo segundo livre. A rotação usa a ordem do histórico, inclusive na virada de mês ou ano. Se houver dois históricos com o mesmo identificador no perfil, o programa preserva ambos e registra o conflito.
 
+Se o programa fechar durante a publicação de uma versão, a próxima leitura do histórico confere se a pasta completa chegou ao destino. Uma tentativa interrompida antes da transferência da pasta não entra na rotação. Se o controle for alterado durante uma cópia ou uma proteção manual, o programa interrompe a operação desse save e preserva o histórico encontrado.
+
 O aplicativo consulta as listagens HTTP enquanto está aberto. Se houver várias gravações entre duas consultas, só a última disponível poderá ser copiada. Cada pasta de save tem seu próprio histórico. Troféus e configurações continuam com a cópia incremental atual.
 
 ## Proteção manual de um save saudável
@@ -53,7 +55,7 @@ O programa usa quatro verificações antes de atualizar o histórico.
 
 1. **Estrutura.** Confere o [cabeçalho e as tabelas do PARAM.SFO](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Loader/PSF.cpp), o tamanho e o cabeçalho do `PARAM.PFD` quando presente, a leitura de `ICON0.PNG` segundo o [formato PNG](https://www.w3.org/TR/png-3/) e padrões anormais de bytes zerados nos dados.
 2. **Histórico.** Compara os componentes com até três versões locais. Uma queda de pelo menos 75% em um arquivo de dados cuja referência tenha pelo menos 1 KiB gera um alerta. A referência é o tamanho anterior ou a mediana quando há três amostras.
-3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Se os bytes mudaram, confere de novo depois. Reúne a cópia completa em uma pasta temporária. Sem mudanças, mantém a consulta incremental habitual. Os pedidos ao console são sequenciais.
+3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Se os bytes mudaram, confere de novo depois. Reúne a cópia completa em uma pasta temporária e confere novamente o conteúdo dos componentes reutilizados do disco. Sem mudanças, mantém a consulta incremental habitual. Os pedidos ao console são sequenciais.
 4. **Destino.** Publica uma versão aprovada antes de remover a mais antiga. Se só a data mudou, mantém o histórico. Um download incompleto, um componente desaparecido, um arquivo que ficou vazio, uma listagem instável ou um `PARAM.SFO` inválido impedem a atualização. O programa registra a falha e tenta de novo no próximo ciclo.
 
 Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\<save>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. A bandeja avisa quando há uma nova quarentena ou rejeição. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
@@ -80,6 +82,8 @@ Trophy\
 
 Na verificação completa, o programa lê o título nos arquivos locais `TROPCONF.SFM` ou `PARAM.SFO`. Se o nome ainda estiver indisponível, usa uma pasta provisória com o identificador. Repetições do mesmo NPWR no perfil são preservadas e registradas para conferência. Para organizar somente os troféus locais, com o aplicativo fechado, execute `PS3Backup.exe --organizar-trofeus`. Esse comando não acessa o console.
 
+**Troca de perfil.** Em backups de perfil único, mantenha `Trophy\.perfil.json` no PC. Esse controle identifica o dono da coleção armazenada diretamente em `Trophy`. Ao atualizar uma instalação anterior, o programa procura o perfil no guia original e, se necessário, no índice. Se ambos estiverem ausentes, confira o perfil configurado antes da primeira execução. Um conflito identificado interrompe a categoria de troféus e preserva a coleção existente. Para usar outro perfil, escolha outra `PastaRaiz` ou configure os dois IDs em `Perfis`. Nesse caso, as cópias novas ficam em subpastas por perfil e a coleção anterior permanece no lugar.
+
 **Restauração dos troféus.** Consulte `Trophy\COMO RESTAURAR.txt`. Monte uma cópia de trabalho com todas as pastas NPWR diretamente ao lado de `_TROPSYS_` do mesmo perfil. Os nomes dos jogos e os guias ficam apenas no PC.
 
 ## Guias de restauração
@@ -92,11 +96,11 @@ Encerre o PS3Backup antes de restaurar e guarde a cópia atual em outro local. N
 
 ## Configuração e detecção do PS3
 
-O aplicativo cria `appsettings.json` ao lado do executável quando o arquivo está ausente. Os padrões são `D:\Backups\PS3\` para o destino, `00000006` para o perfil e 30 segundos para o timeout. Edite o JSON pelo menu da bandeja. As alterações entram em vigor no próximo ciclo. Um JSON inválido é preservado para correção.
+O aplicativo cria `appsettings.json` ao lado do executável quando o arquivo está ausente. Os padrões são `D:\Backups\PS3\` para o destino, `00000006` para o perfil e 30 segundos para o timeout. Edite o JSON pelo menu da bandeja. As alterações entram em vigor no próximo ciclo. Um JSON inválido é preservado para correção. Use propriedades únicas e um caminho absoluto para `PastaRaiz`. Cada rota em `ArquivosWebMan` precisa resultar em um nome de arquivo diferente no Windows.
 
 A cada ciclo, o aplicativo testa o último endereço salvo, inicialmente `http://192.168.18.106`. Se estiver indisponível, procura o webMAN na rede IPv4 local, confirma a resposta e salva o IP encontrado no mesmo JSON. Se o PS3 estiver desligado, mantém os backups e tenta novamente no próximo horário.
 
-Para uma execução avulsa pelo terminal, use `PS3Backup.exe --uma-vez` com a instância da bandeja encerrada. Durante o desenvolvimento, `dotnet run --project PS3Backup.csproj -- --uma-vez` usa o JSON ao lado do binário em `bin`. O `appsettings.json` do projeto é o modelo incorporado na compilação.
+Para uma execução avulsa pelo terminal, use `PS3Backup.exe --uma-vez` com a instância da bandeja encerrada. Durante o desenvolvimento, `dotnet run --project PS3Backup.csproj -- --uma-vez` usa o JSON ao lado do binário em `bin`. O `appsettings.json` do projeto é o modelo incorporado na compilação. Argumentos desconhecidos e tentativas de abrir uma segunda instância retornam o código 2.
 
 ## Backup incremental
 
@@ -104,9 +108,9 @@ O modo incremental é automático. Na primeira execução sem índice, o aplicat
 
 Nas execuções seguintes, o aplicativo consulta as listagens do PS3 e compara a data e o tamanho em bytes de cada arquivo com o índice. Antes de pular um download, verifica também o SHA-256 da cópia local. Recupera arquivos ausentes ou danificados e baixa arquivos novos, alterados ou sem metadados confiáveis. O resumo contabiliza os bytes dos arquivos baixados, sem incluir as listagens HTML.
 
-O webMAN pode mostrar datas apenas até o minuto. Se a cópia começou no mesmo minuto que o console exibe, o aplicativo volta a ler esse arquivo na próxima execução. Essa proteção usa o relógio do computador em UTC. Relógios dessincronizados ou mudanças que preservem a data e o tamanho podem impedir a detecção. Para forçar uma nova cópia de um arquivo específico, mova sua cópia local para fora do destino e execute o aplicativo novamente.
+O webMAN pode mostrar datas apenas até o minuto. Se a cópia começou no mesmo minuto que o console exibe, o aplicativo volta a ler esse arquivo na próxima execução. Essa proteção considera o horário local do computador e o horário UTC. Relógios dessincronizados ou mudanças que preservem a data e o tamanho podem impedir a detecção. Para forçar uma nova cópia de um arquivo específico, mova sua cópia local para fora do destino e execute o aplicativo novamente.
 
-O backup mantém os arquivos locais que deixaram de existir no console. Se houver falhas, execute novamente para retomar a partir das cópias concluídas. A substituição de um arquivo só ocorre após o download completo.
+O backup mantém os arquivos locais que deixaram de existir no console. Se houver falhas, execute novamente para retomar a partir das cópias concluídas. A substituição de um arquivo só ocorre após o download completo. Se dois itens da mesma listagem gerarem o mesmo nome no Windows, o programa registra o conflito e preserva os arquivos locais. O programa também recusa um `wm_config.bin` vazio.
 
 ## Ritmo das consultas
 
@@ -115,3 +119,9 @@ Com um índice existente, o aplicativo continua conferindo todas as subpastas. A
 O primeiro descanso dura 1,5 s. Após duas respostas seguidas de até 120 ms cada ou três de até 180 ms cada, o aplicativo pode iniciar uma listagem por segundo. Com três respostas seguidas de até 120 ms cada, o intervalo mínimo entre inícios passa para 750 ms. Nessa etapa, o descanso após cada resposta dura pelo menos 700 ms e pelo menos sete vezes a duração da resposta.
 
 Acima de 120 ms, o aplicativo sai da etapa mais rápida. Acima de 180 ms, volta à pausa de 1,5 s. Uma resposta de 500 ms ou mais ou um erro transitório durante a verificação aumenta a pausa para 3 s pelo restante da execução. O primeiro download também encerra a aceleração.
+
+O programa limita cada listagem HTML a 8 MiB e mantém as transferências em série. Depois de estabelecer conexão, se duas operações seguidas esgotarem as tentativas por queda de rede ou sobrecarga HTTP (429 ou 503), ele interrompe o ciclo. A próxima verificação usa o índice das cópias concluídas.
+
+## Verificação do projeto
+
+No Windows com o SDK do .NET 10, execute `dotnet build PS3Backup.slnx -c Release` e `dotnet test PS3Backup.slnx -c Release`. Os testes usam respostas HTTP simuladas e pastas temporárias. O fluxo de publicação no GitHub também executa os testes antes de gerar o executável.

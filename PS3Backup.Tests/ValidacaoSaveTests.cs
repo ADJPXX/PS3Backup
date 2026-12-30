@@ -28,6 +28,17 @@ public sealed class ValidacaoSaveTests : IDisposable
     };
 
     [Fact]
+    public async Task DetectaTrechoZeradoAtravessandoDoisBlocos()
+    {
+        _dados["dados"] = Enumerable.Repeat((byte)1, 131072).ToArray();
+        Assert.Equal(1, (await ExecutarAsync(1)).VersoesSalvas);
+        Array.Clear(_dados["dados"], 32768, 65536);
+        Assert.Equal(1, (await ExecutarAsync(2)).NovasQuarentenas);
+        Assert.Contains("zerados", File.ReadAllText(Path.Combine(Quarentena.Atual, "DIAGNOSTICO.txt")));
+        Assert.Single(Historico.Versoes);
+    }
+
+    [Fact]
     public async Task EstabilidadeAntesEDepoisSoParaMudancas()
     {
         Assert.Equal(1, (await ExecutarAsync(1)).VersoesSalvas);

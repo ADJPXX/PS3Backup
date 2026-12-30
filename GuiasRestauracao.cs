@@ -150,6 +150,24 @@ internal static class GuiasRestauracao
         Leia o COMO RESTAURAR.txt na raiz de Trophy antes de fazer a transferência.
         """;
 
+    // Versões antigas só identificavam o dono da coleção sem subpasta no guia.
+    internal static string? PerfilTrofeusAnterior(string raiz)
+    {
+        var arquivo = new FileInfo(Path.Combine(raiz, Nome));
+        if (!arquivo.Exists || arquivo.Length > 65536 || arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            return null;
+        var linhas = File.ReadLines(arquivo.FullName).Take(4).ToArray();
+        const string prefixo = @"Trophy\  ->  /dev_hdd0/home/";
+        const string sufixo = "/trophy/";
+        if (linhas.Length != 4 || linhas[0] != Assinatura + "Trophy" ||
+            !linhas[3].StartsWith(prefixo, StringComparison.Ordinal) ||
+            !linhas[3].EndsWith(sufixo, StringComparison.Ordinal))
+            return null;
+
+        var perfil = linhas[3][prefixo.Length..^sufixo.Length];
+        return perfil.Length == 8 && perfil.All(char.IsAsciiDigit) ? perfil : null;
+    }
+
     public static string Trofeus(Uri endereco, string[] perfis)
     {
         var pastas = string.Join(Environment.NewLine, perfis.Select(id =>
@@ -269,6 +287,9 @@ internal static class GuiasRestauracao
         var existe = File.Exists(caminho);
         if (existe)
         {
+            var arquivo = new FileInfo(caminho);
+            if (arquivo.Length > 65536 || arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return;
             var anterior = File.ReadAllText(caminho);
             if (anterior == texto || !anterior.StartsWith(Assinatura, StringComparison.Ordinal))
                 return;

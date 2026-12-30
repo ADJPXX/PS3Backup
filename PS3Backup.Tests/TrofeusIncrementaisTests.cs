@@ -78,6 +78,89 @@ public sealed class TrofeusIncrementaisTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NaoMisturaTrofeusAoTrocarPerfilUnico(bool legado)
+    {
+        await ExecutarAsync();
+        var guia = Path.Combine(Trophy, GuiasRestauracao.Nome);
+        var controle = Path.Combine(Trophy, ".perfil.json");
+        if (legado)
+            File.Delete(controle);
+        else
+            File.Delete(guia);
+
+        await ExecutarAsync(perfis: ["00000007"], falhasEsperadas: 1);
+
+        Assert.DoesNotContain(_pedidos, rota => rota.Contains("/trophy/"));
+        Assert.Contains(Tmp, _pedidos);
+        Assert.Equal(Perfil, File.ReadAllText(Path.Combine(Jogo, "TROPUSR.DAT")));
+        Assert.Equal(Perfil, File.ReadAllText(Path.Combine(Trophy, "_TROPSYS_", "TROPSYS.DAT")));
+        if (legado)
+            Assert.Contains(Remoto(Perfil), File.ReadAllText(guia));
+        else
+            Assert.False(File.Exists(guia));
+    }
+
+    [Fact]
+    public async Task UsaIndiceParaProtegerTrofeusLegadosSemGuia()
+    {
+        await ExecutarAsync();
+        File.Delete(Path.Combine(Trophy, ".perfil.json"));
+        File.Delete(Path.Combine(Trophy, GuiasRestauracao.Nome));
+        await ExecutarAsync(perfis: ["00000007"], falhasEsperadas: 1);
+        Assert.Equal(Perfil, File.ReadAllText(Path.Combine(Jogo, "TROPUSR.DAT")));
+    }
+
+    [Fact]
+    public async Task OrganizarLocalmenteRespeitaIdentidadeDaColecaoSemGuia()
+    {
+        await ExecutarAsync();
+        File.Delete(Path.Combine(Trophy, ".perfil.json"));
+        var guia = Path.Combine(Trophy, GuiasRestauracao.Nome);
+        File.Delete(guia);
+        var arquivo = Path.Combine(_raiz.FullName, "appsettings.json");
+        Configuracao.Carregar(arquivo);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(arquivo))!.AsObject();
+        json["PastaRaiz"] = _raiz.FullName;
+        json["Perfis"]![0] = "00000007";
+        File.WriteAllText(arquivo, json.ToJsonString());
+        Assert.Equal(1, Program.OrganizarLocalmente(arquivo, trofeus: true));
+        Assert.False(File.Exists(guia));
+
+        json["Perfis"]![0] = Perfil;
+        File.WriteAllText(arquivo, json.ToJsonString());
+        Assert.Equal(0, Program.OrganizarLocalmente(arquivo, trofeus: true));
+        Assert.Contains(Remoto(Perfil), File.ReadAllText(guia));
+        Assert.Equal(Perfil, File.ReadAllText(Path.Combine(Jogo, "TROPUSR.DAT")));
+    }
+
+    [Fact]
+    public async Task ControleIlegivelNaoAutorizaSubstituicao()
+    {
+        await ExecutarAsync();
+        var controle = Path.Combine(Trophy, ".perfil.json");
+        File.WriteAllText(controle, "{");
+        await ExecutarAsync(mudou: true, falhasEsperadas: 1);
+        Assert.Equal(Perfil, File.ReadAllText(Path.Combine(Jogo, "TROPUSR.DAT")));
+        Assert.Equal("{", File.ReadAllText(controle));
+        Assert.Contains(Tmp, _pedidos);
+    }
+
+    [Fact]
+    public async Task AlternarPerfisNaoReatribuiColecaoOriginal()
+    {
+        await ExecutarAsync();
+        File.Delete(Path.Combine(Trophy, ".perfil.json"));
+        await ExecutarAsync(perfis: [Perfil, "00000007"]);
+        await ExecutarAsync(perfis: ["00000007"], falhasEsperadas: 1);
+        Assert.Equal(Perfil, File.ReadAllText(Path.Combine(Jogo, "TROPUSR.DAT")));
+        Assert.Equal("00000007", File.ReadAllText(Path.Combine(Trophy, "00000007", "GTA IV", Id, "TROPUSR.DAT")));
+        await ExecutarAsync();
+        ConferirPedidos();
+    }
+
     private void ConferirPedidos(params string[] downloads)
     {
         var remoto = Remoto(Perfil);
@@ -86,7 +169,7 @@ public sealed class TrofeusIncrementaisTests : IDisposable
         Assert.Equal(esperados.Order(), _pedidos.Order());
     }
 
-    private async Task<ResumoBackup> ExecutarAsync(bool mudou = false, string[]? perfis = null)
+    private async Task<ResumoBackup> ExecutarAsync(bool mudou = false, string[]? perfis = null, int falhasEsperadas = 0)
     {
         _pedidos.Clear();
         var config = new Configuracao
@@ -125,7 +208,7 @@ public sealed class TrofeusIncrementaisTests : IDisposable
         var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(10), intervaloListagemMs: 0);
         var resumo = new ResumoBackup();
         await new ServicoBackup(config, cliente, resumo, []).ExecutarAsync(default);
-        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(falhasEsperadas, resumo.Falhas);
         return resumo;
     }
 

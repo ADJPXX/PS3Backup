@@ -23,6 +23,7 @@ internal static class ValidadorSave
             suspeitas.Add("ICON0.PNG incompleto ou ilegível.");
 
         bool temDados = false;
+        byte[]? buffer = null;
         foreach (string caminho in Directory.EnumerateFiles(pasta, "*", SearchOption.AllDirectories))
         {
             token.ThrowIfCancellationRequested();
@@ -47,7 +48,7 @@ internal static class ValidadorSave
                 if (referencia >= 1024 && tamanho <= referencia / 4)
                     suspeitas.Add($"{nome} diminuiu de {referencia:N0} para {tamanho:N0} bytes.");
             }
-            if (tamanho > 0 && ZerosAnormais(caminho, arquivos.LastOrDefault(), token))
+            if (tamanho > 0 && ZerosAnormais(caminho, arquivos.LastOrDefault(), buffer ??= new byte[65536], token))
                 suspeitas.Add($"{nome} contém uma quantidade anormal de bytes zerados.");
         }
         if (!temDados)
@@ -148,9 +149,9 @@ internal static class ValidadorSave
         }
     }
 
-    private static bool ZerosAnormais(string caminho, FileInfo? anterior, CancellationToken token)
+    private static bool ZerosAnormais(string caminho, FileInfo? anterior, byte[] buffer, CancellationToken token)
     {
-        var atual = MedirZeros(caminho, token);
+        var atual = MedirZeros(caminho, buffer, token);
         // Jogos podem reservar espaço no fim do arquivo e manter pequenos campos zerados.
         if (anterior is not { Length: > 0 })
             return (atual.Total == atual.Tamanho && atual.Tamanho >= 128) ||
@@ -160,30 +161,37 @@ internal static class ValidadorSave
         if (atual.Total != atual.Tamanho && !quaseZerado && !trechoLongo)
             return false;
 
-        var antes = MedirZeros(anterior.FullName, token);
+        var antes = MedirZeros(anterior.FullName, buffer, token);
         return (atual.Total == atual.Tamanho && antes.Total != antes.Tamanho) ||
                atual.Total / (double)atual.Tamanho - antes.Total / (double)antes.Tamanho >= 0.25 ||
                atual.Maior - antes.Maior >= 65536;
     }
 
-    private static (long Tamanho, long Total, long Maior) MedirZeros(string caminho, CancellationToken token)
+    private static (long Tamanho, long Total, long Maior) MedirZeros(
+        string caminho, byte[] buffer, CancellationToken token)
     {
         using var arquivo = File.OpenRead(caminho);
-        var buffer = new byte[65536];
         long zeros = 0, sequencia = 0, maior = 0;
         int lidos;
         while ((lidos = arquivo.Read(buffer)) > 0)
         {
             token.ThrowIfCancellationRequested();
-            foreach (var valor in buffer.AsSpan(0, lidos))
+            // Procura blocos inteiros e preserva a sequência entre leituras.
+            var restante = buffer.AsSpan(0, lidos);
+            while (!restante.IsEmpty)
             {
-                if (valor != 0)
-                {
+                int inicio = restante.IndexOf((byte)0);
+                if (inicio != 0)
                     sequencia = 0;
-                    continue;
-                }
-                zeros++;
-                maior = Math.Max(maior, ++sequencia);
+                if (inicio < 0)
+                    break;
+                restante = restante[inicio..];
+                int fim = restante.IndexOfAnyExcept((byte)0);
+                int quantidade = fim < 0 ? restante.Length : fim;
+                zeros += quantidade;
+                sequencia += quantidade;
+                maior = Math.Max(maior, sequencia);
+                restante = restante[quantidade..];
             }
         }
         return (arquivo.Length, zeros, maior);

@@ -120,6 +120,58 @@ public sealed class IncrementalTests : IDisposable
     }
 
     [Fact]
+    public async Task ConflitoDeNomesNoWindowsPreservaTodosOsCandidatos()
+    {
+        await ExecutarAsync(Linha("a.bin"), _ => "bom!");
+        var antes = File.ReadAllBytes(Indice);
+        var resultado = await ExecutarAsync(Linha("a.bin", "23:00") + Linha("A.bin", "23:00"), _ => "novo");
+
+        Assert.Equal(1, resultado.Falhas);
+        Assert.Empty(_downloads);
+        Assert.Equal("bom!", File.ReadAllText(Local("a.bin")));
+        Assert.Equal(antes, File.ReadAllBytes(Indice));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecusaComponenteLocalQueMudouAposVerificacaoDoIndice(bool apagado)
+    {
+        await ExecutarAsync(Jogo, _ => "bom!", Linha("dados") + Linha("icone"));
+        var antes = File.ReadAllBytes(Indice);
+        var versao = Assert.Single(Versoes);
+        var icone = Path.Combine(versao, "icone");
+        var resultado = await ExecutarAsync(Jogo, _ =>
+        {
+            if (apagado)
+                File.Delete(icone);
+            else
+                File.WriteAllText(icone, "xxxx");
+            return "novo";
+        }, Linha("dados", "23:00") + Linha("icone"));
+
+        Assert.Equal(1, resultado.Falhas);
+        Assert.Equal(0, resultado.VersoesSalvas);
+        Assert.Equal(versao, Assert.Single(Versoes));
+        Assert.Equal("bom!", LerJogo("dados"));
+        Assert.Equal(antes, File.ReadAllBytes(Indice));
+        Assert.Empty(_pasta.GetDirectories("*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task IndiceLegadoComDataMinimaForcaNovaLeituraSemInterromperCiclo()
+    {
+        var itens = new Dictionary<string, object>
+        {
+            [Save + "a"] = new { Tamanho = 4, CopiadoEmUtc = DateTime.MinValue, Sha256 = "invalido" }
+        };
+        File.WriteAllText(Indice, System.Text.Json.JsonSerializer.Serialize(itens));
+        var resultado = await ExecutarAsync(Linha("a"), _ => "bom!");
+        Assert.Equal(0, resultado.Falhas);
+        Assert.Equal("bom!", File.ReadAllText(Local("a")));
+    }
+
+    [Fact]
     public async Task DownloadMenorQueAListagemPreservaIndiceECopiaParaProximaTentativa()
     {
         await ExecutarAsync(Linha("jogo"), _ => "aaaa");

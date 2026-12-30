@@ -92,6 +92,11 @@ public class WebManParserTests
     [InlineData("https://ps3:8080/dev_hdd0/home/00000006/savedata/sub")]
     [InlineData("http://ps3/dev_hdd0/home/00000006/savedata/sub")]
     [InlineData("%2e%2e%2fmount.ps3")]
+    [InlineData("%252e%252e%252fmount.ps3")]
+    [InlineData("copy%252eps3/teste")]
+    [InlineData("mount.ps3%3Fteste")]
+    [InlineData("shutdown.ps3%23teste")]
+    [InlineData("pasta//")]
     [InlineData("copy%2eps3/teste")]
     [InlineData("a?op=/shutdown.ps3")]
     [InlineData("javascript:alert(1)")]
@@ -109,5 +114,36 @@ public class WebManParserTests
     public void SanitizaNomePeloUltimoSegmentoDaUrl(string endereco, string esperado)
     {
         Assert.Equal(esperado, WebManParser.NomeLocal(new Uri(Raiz, endereco)));
+    }
+
+    [Fact]
+    public void NomeDoArquivoNaoComprovaQueOServidorEhWebMan()
+    {
+        const string html = "<table id='files'><tr><td><a href='webMAN.txt'>webMAN</a></td></tr></table>";
+        Assert.Throws<InvalidDataException>(() => WebManParser.Listar(html, Raiz, Raiz, true).ToList());
+    }
+
+    [Fact]
+    public void ReconheceMetadadosComEspacosNaoSeparaveisEPreservaPercentualLiteral()
+    {
+        const string html = """
+            <table id='files'><tr>
+            <td><a href='100%25.dat'>...</a></td><td>1,234&nbsp;Bytes</td>
+            <td>21-Dec-2026&nbsp;17:02:53&nbsp;</td>
+            </tr></table>
+            """;
+        var item = Assert.Single(WebManParser.Listar(html, Raiz, Raiz));
+        Assert.Equal("100%.dat", item.Nome);
+        Assert.Equal(1234L, item.Tamanho);
+        Assert.Equal(new DateTime(2026, 12, 21, 17, 2, 53), item.Modificado);
+    }
+
+    [Fact]
+    public void ProfundidadeExcessivaInvalidaSomenteAListagem()
+    {
+        string html = "<table id='files'><tr><td>" + string.Concat(Enumerable.Repeat("<span>", 300)) +
+            "<a href='arquivo.bin'>teste</a>" + string.Concat(Enumerable.Repeat("</span>", 300)) +
+            "</td></tr></table>";
+        Assert.Throws<InvalidDataException>(() => WebManParser.Listar(html, Raiz, Raiz).ToList());
     }
 }

@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Buffers.Binary;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
@@ -91,7 +92,7 @@ internal sealed class LocalizadorPS3(ClienteWebMan cliente)
                     ip.Address,
                     ip.PrefixLength,
                     ComGateway = rede.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork),
-                    MesmaRede = new IPNetwork(ip.Address, ip.PrefixLength).Contains(anterior)
+                    MesmaRede = MesmaRede(ip.Address, ip.PrefixLength, anterior)
                 }))
             .Where(rede => rede.MesmaRede || rede.ComGateway)
             .OrderByDescending(rede => rede.MesmaRede)
@@ -104,6 +105,16 @@ internal sealed class LocalizadorPS3(ClienteWebMan cliente)
     private static bool Privado(IPAddress ip) =>
         ip.AddressFamily == AddressFamily.InterNetwork &&
         ip.GetAddressBytes() is [10, ..] or [172, >= 16 and <= 31, ..] or [192, 168, ..];
+
+    internal static bool MesmaRede(IPAddress local, int prefixo, IPAddress anterior)
+    {
+        // O endereço da interface contém bits de host. Compare apenas os bits de rede.
+        if (prefixo is < 1 or > 30 || !Privado(local) || !Privado(anterior))
+            return false;
+        var a = BinaryPrimitives.ReadUInt32BigEndian(local.GetAddressBytes());
+        var b = BinaryPrimitives.ReadUInt32BigEndian(anterior.GetAddressBytes());
+        return (a >> (32 - prefixo)) == (b >> (32 - prefixo));
+    }
 
     internal static IEnumerable<IPAddress> Vizinhos(IPAddress local, int prefixo, IPAddress anterior)
     {

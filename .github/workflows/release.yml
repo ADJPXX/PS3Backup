@@ -21,7 +21,10 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restaurar pacotes
-        run: dotnet restore
+        run: dotnet restore ./PS3Backup.slnx
+
+      - name: Executar testes antes da publicação
+        run: dotnet test ./PS3Backup.slnx -c Release --no-restore
 
       - name: Publicar projeto
         run: |

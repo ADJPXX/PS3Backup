@@ -33,6 +33,26 @@ internal sealed class IndiceBackup
         }
     }
 
+    // Usado somente na migração de troféus sem identificação local do perfil.
+    public string? PerfilTrofeus()
+    {
+        string? anterior = null;
+        foreach (var caminho in _itens.Keys)
+        {
+            if (!caminho.StartsWith("/dev_hdd0/home/", StringComparison.Ordinal))
+                continue;
+            var partes = caminho.Split('/');
+            if (partes is not ["", "dev_hdd0", "home", { Length: 8 } perfil, "trophy", ..] ||
+                !perfil.All(char.IsAsciiDigit))
+                continue;
+            if (anterior != null && anterior != perfil)
+                throw new InvalidDataException("Há troféus de vários perfis no índice. " +
+                    "Confira a coleção antiga e use uma raiz separada para o perfil único.");
+            anterior = perfil;
+        }
+        return anterior;
+    }
+
     // O caminho remoto inclui o perfil e continua válido mesmo quando o PS3 muda de IP.
     public async Task<bool> EstaAtualizadoAsync(ItemWebMan item, string caminho, CancellationToken token)
     {
@@ -45,20 +65,17 @@ internal sealed class IndiceBackup
         // mas não a data remota. Trate o minuto da cópia como ambíguo e baixe de novo.
         bool migrando = registro.Modificado == null;
         if (migrando
-            ? registro.CopiadoEmUtc is not DateTime copia || modificado >= copia.AddMinutes(-1)
+            ? registro.CopiadoEmUtc is not DateTime copia || copia - modificado <= TimeSpan.FromMinutes(1)
             : modificado != registro.Modificado)
-            return false;
-
-        var local = new FileInfo(caminho);
-        if (!local.Exists || local.Length != registro.Tamanho ||
-            await CalcularHashAsync(caminho, token) != registro.Sha256)
             return false;
 
         // Se o arquivo foi copiado no minuto que o webMAN ainda exibia, uma
         // segunda gravação no mesmo minuto pode ter mantido tamanho e data.
-        var inicioCopia = registro.CopiadoEmUtc ?? local.LastWriteTimeUtc;
-        if (modificado.Second == 0 && inicioCopia >= modificado &&
-            inicioCopia - modificado < TimeSpan.FromMinutes(1))
+        var inicioCopia = registro.CopiadoEmUtc ?? File.GetLastWriteTimeUtc(caminho);
+        if (modificado.Second == 0 && (MesmoMinuto(inicioCopia, modificado) ||
+            MesmoMinuto(inicioCopia.ToLocalTime(), modificado)))
+            return false;
+        if (!await ConteudoConfereAsync(item, caminho, token))
             return false;
 
         if (migrando)
@@ -69,17 +86,36 @@ internal sealed class IndiceBackup
         return true;
     }
 
+    private static bool MesmoMinuto(DateTime copia, DateTime remoto) =>
+        copia >= remoto && copia - remoto < TimeSpan.FromMinutes(1);
+
+    public async Task<bool> ConteudoConfereAsync(ItemWebMan item, string caminho, CancellationToken token)
+    {
+        if (!_itens.TryGetValue(item.Url.AbsolutePath, out var registro) || registro == null)
+            return false;
+        var local = new FileInfo(caminho);
+        return local.Exists && !local.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+               local.Length == registro.Tamanho && await CalcularHashAsync(caminho, token) == registro.Sha256;
+    }
+
     public async Task RegistrarAsync(ItemWebMan item, string caminho, DateTime inicioCopiaUtc, CancellationToken token)
     {
+        var hash = item.Tamanho.HasValue && item.Modificado.HasValue
+            ? await CalcularHashAsync(caminho, token) : null;
+        Registrar(item, hash, inicioCopiaUtc);
+    }
+
+    public void Registrar(ItemWebMan item, string? hash, DateTime inicioCopiaUtc)
+    {
         var chave = item.Url.AbsolutePath;
-        if (item.Tamanho is not long tamanho || item.Modificado is not DateTime modificado)
+        if (hash == null || item.Tamanho is not long tamanho || item.Modificado is not DateTime modificado)
         {
             // Sem metadados confiáveis, voltar a conferir por download na próxima execução.
             _alterado |= _itens.Remove(chave);
             return;
         }
 
-        var registro = new Registro(tamanho, modificado, await CalcularHashAsync(caminho, token), inicioCopiaUtc);
+        var registro = new Registro(tamanho, modificado, hash, inicioCopiaUtc);
         if (!_itens.TryGetValue(chave, out var salvo) || salvo != registro)
         {
             _itens[chave] = registro;
@@ -87,9 +123,10 @@ internal sealed class IndiceBackup
         }
     }
 
-    private static async Task<string> CalcularHashAsync(string caminho, CancellationToken token)
+    internal static async Task<string> CalcularHashAsync(string caminho, CancellationToken token)
     {
-        await using var arquivo = File.OpenRead(caminho);
+        await using var arquivo = new FileStream(caminho, FileMode.Open, FileAccess.Read, FileShare.Read,
+            4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         return Convert.ToHexString(await SHA256.HashDataAsync(arquivo, token));
     }
 

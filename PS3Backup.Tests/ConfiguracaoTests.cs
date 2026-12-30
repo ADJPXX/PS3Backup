@@ -43,6 +43,31 @@ public sealed class ConfiguracaoTests : IDisposable
     }
 
     [Fact]
+    public void PastaRaizNulaGeraErroDeConfiguracaoSemAlterarJson()
+    {
+        Configuracao.Carregar(Arquivo);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Arquivo))!.AsObject();
+        json["PastaRaiz"] = null;
+        var texto = json.ToJsonString();
+        File.WriteAllText(Arquivo, texto);
+        Assert.Contains("PastaRaiz", Assert.Throws<InvalidDataException>(() => Configuracao.Carregar(Arquivo)).Message);
+        Assert.Equal(texto, File.ReadAllText(Arquivo));
+    }
+
+    [Fact]
+    public void NormalizaPastaRaizERecusaArquivosComMesmoDestino()
+    {
+        Configuracao.Carregar(Arquivo);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Arquivo))!.AsObject();
+        json["PastaRaiz"] = Path.Combine(_pasta.FullName, "teste", "..", "destino");
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.Equal(Path.Combine(_pasta.FullName, "destino"), Configuracao.Carregar(Arquivo).PastaRaiz);
+        json["ArquivosWebMan"]!.AsArray().Add("/dev_hdd0/outro/WM_CONFIG.BIN");
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.Throws<InvalidDataException>(() => Configuracao.Carregar(Arquivo));
+    }
+
+    [Fact]
     public void PreservaEnderecoDetectadoNoJsonGeradoAoCarregarNovamente()
     {
         var detectado = new Uri("http://192.168.18.108");

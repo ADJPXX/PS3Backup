@@ -51,6 +51,120 @@ public sealed class HistoricoSaveTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RecuperaPublicacaoAntesOuDepoisDaRenomeacao(bool haviaAnterior, bool movida)
+    {
+        Directory.CreateDirectory(Jogo);
+        var pastas = new List<string>();
+        if (haviaAnterior)
+        {
+            CriarVersao(Jogo, PrimeiraNova, "original");
+            pastas.Add(PrimeiraNova);
+        }
+        if (movida)
+            CriarVersao(Jogo, SegundaNova, "nova");
+        pastas.Add(SegundaNova);
+        var controle = Path.Combine(Jogo, ".versoes.json");
+        File.WriteAllText(controle, JsonSerializer.Serialize(
+            new { Perfil, Jogo = "Jogo", Pastas = pastas, Publicando = true }));
+
+        var recuperado = new HistoricoSave(Jogo, Perfil);
+        if (!movida)
+            pastas.Remove(SegundaNova);
+        Assert.Equal(pastas, recuperado.Versoes.Select(p => Path.GetFileName(p)));
+        Assert.Equal(pastas.Count > 0, File.Exists(controle));
+        if (haviaAnterior)
+            Assert.Equal("original", Ler(recuperado.Versoes.First()));
+        if (movida)
+            Assert.Equal("nova", Ler(recuperado.Atual));
+
+        var reaberto = new HistoricoSave(Jogo, Perfil);
+        reaberto.Publicar(CriarVersao(_raiz.FullName, "nova", "seguinte"), SegundaNova);
+        Assert.Equal("seguinte", Ler(new HistoricoSave(Jogo, Perfil).Atual));
+        Assert.Equal(pastas.Count + 1, reaberto.Versoes.Count());
+    }
+
+    [Fact]
+    public void RotacaoRecusaAlteracaoExternaAoControleSemMoverPastas()
+    {
+        string[] nomes = [PrimeiraNova, SegundaNova, "29_12_2026 - 15_00_02", "29_12_2026 - 15_00_03"];
+        foreach (var nome in nomes)
+            CriarVersao(Jogo, nome, nome);
+        GravarControle(Jogo, nomes);
+        var historico = new HistoricoSave(Jogo, Perfil);
+        GravarControle(Jogo, nomes.Reverse().ToArray());
+
+        Assert.Throws<InvalidDataException>(historico.AplicarLimite);
+        Assert.All(nomes, nome => Assert.Equal(nome, Ler(Path.Combine(Jogo, nome))));
+        Assert.Equal(PrimeiraNova, Path.GetFileName(new HistoricoSave(Jogo, Perfil).Atual));
+    }
+
+    [Fact]
+    public void PublicacaoRecusaControleCriadoPorOutraInstancia()
+    {
+        var atrasado = new HistoricoSave(Jogo, Perfil);
+        var atualizado = new HistoricoSave(Jogo, Perfil);
+        atualizado.Publicar(CriarVersao(_raiz.FullName, "anterior", "original"), PrimeiraNova);
+        var temporaria = CriarVersao(_raiz.FullName, "temporaria", "outra versão");
+        Assert.Throws<InvalidDataException>(() => atrasado.Publicar(temporaria, SegundaNova));
+        Assert.Equal("outra versão", Ler(temporaria));
+        Assert.Equal("original", Ler(Assert.Single(new HistoricoSave(Jogo, Perfil).Versoes)));
+    }
+
+    [Fact]
+    public void FalhaDeRenomeacaoNaoDeixaRegistroDaNovaVersao()
+    {
+        var historico = new HistoricoSave(Jogo, Perfil);
+        historico.Publicar(CriarVersao(_raiz.FullName, "original", "primeira"), PrimeiraNova);
+        // O sistema de arquivos não permite renomear um ancestral para dentro de si próprio.
+        var erro = Record.Exception(() => historico.Publicar(Jogo, SegundaNova));
+        Assert.True(erro is IOException or UnauthorizedAccessException);
+        var reaberto = new HistoricoSave(Jogo, Perfil);
+        Assert.Equal("primeira", Ler(Assert.Single(reaberto.Versoes)));
+        Assert.False(Directory.Exists(Path.Combine(Jogo, SegundaNova)));
+    }
+
+    [Fact]
+    public void NovaVersaoNaoReutilizaNomeQuePermaneceuSomenteNaProtegida()
+    {
+        var protegido = Path.Combine(Jogo, HistoricoSave.Protegido);
+        CriarVersao(protegido, PrimeiraNova, "protegida");
+        GravarControle(protegido, [PrimeiraNova], HistoricoSave.Protegido);
+        var historico = new HistoricoSave(Jogo, Perfil);
+        historico.Publicar(CriarVersao(_raiz.FullName, "nova", "nova"), PrimeiraNova);
+
+        Assert.Equal(SegundaNova, Path.GetFileName(historico.Atual));
+        Assert.Equal("protegida", Ler(historico.AbrirProtegido().Atual));
+    }
+
+    [Fact]
+    public void ProtecaoRecusaVersaoRetiradaDoHistoricoAposSelecao()
+    {
+        var perfil = new Configuracao
+        {
+            EnderecoPS3 = new Uri("http://ps3"), Perfis = [Perfil], PastaRaiz = _raiz.FullName,
+            ArquivosWebMan = ["/dev_hdd0/tmp/wm_config.bin"], TimeoutSegundos = 30
+        };
+        var jogo = Path.Combine(_raiz.FullName, "Save", "ABC", "Jogo");
+        foreach (var nome in new[] { PrimeiraNova, SegundaNova })
+        {
+            var versao = CriarVersao(jogo, nome, nome);
+            File.WriteAllBytes(Path.Combine(versao, "PARAM.SFO"), SaveSimulado.Sfo());
+        }
+        GravarControle(jogo, [PrimeiraNova, SegundaNova]);
+        var anterior = new ProtecaoSave(perfil, Path.Combine(jogo, PrimeiraNova)).Proteger(false, default);
+        var escolha = new ProtecaoSave(perfil, Path.Combine(jogo, SegundaNova));
+        GravarControle(jogo, [PrimeiraNova]);
+
+        Assert.Throws<InvalidDataException>(() => escolha.Proteger(true, default));
+        Assert.Equal(PrimeiraNova, Ler(anterior));
+        Assert.Empty(_raiz.GetDirectories("*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Theory]
     [InlineData("../outra")]
     [InlineData("pasta-manual")]
     [InlineData("2026-12-29_15-00-00-000")]

@@ -211,6 +211,16 @@ public sealed class LocalizadorPS3Tests : IDisposable
         Assert.All(redeMaior, ip => Assert.StartsWith("192.168.18.", ip.ToString()));
     }
 
+    [Theory]
+    [InlineData("192.168.18.105", 24, true)]
+    [InlineData("192.168.18.105", 29, true)]
+    [InlineData("192.168.18.114", 29, false)]
+    [InlineData("192.168.19.201", 23, true)]
+    [InlineData("192.168.19.201", 24, false)]
+    [InlineData("::1", 24, false)]
+    public void ComparaPrefixosMesmoComBitsDeHost(string local, int prefixo, bool esperado) =>
+        Assert.Equal(esperado, LocalizadorPS3.MesmaRede(IPAddress.Parse(local), prefixo, IPAddress.Parse(Antigo)));
+
     private async Task<ResumoBackup> ExecutarAsync(Func<Uri, HttpResponseMessage> responder)
     {
         var config = Configuracao.Carregar(Arquivo);

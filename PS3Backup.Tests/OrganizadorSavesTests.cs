@@ -13,6 +13,29 @@ public sealed class OrganizadorSavesTests : IDisposable
     private string Save => Path.Combine(_raiz.FullName, "Save");
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(HistoricoSave.Quarentena)]
+    public void InterrupcaoAntesDaPrimeiraVersaoNaoCriaGuiaNaRaiz(string? grupo)
+    {
+        const string id = "BCJS37016-GAME6";
+        var pasta = Path.Combine(Save, id);
+        var controle = Path.Combine(pasta, grupo ?? "", ".versoes.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(controle)!);
+        File.WriteAllText(controle, JsonSerializer.Serialize(new
+        {
+            Perfil, Jogo = id, Grupo = grupo, Pastas = new[] { Data }, Publicando = true
+        }));
+        var resumo = new ResumoBackup();
+        var organizador = new OrganizadorSaves(Save, Perfil, 3);
+        organizador.OrganizarExistentes(resumo, default, new Uri("http://ps3"));
+
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(pasta, organizador.Localizar(id));
+        Assert.False(File.Exists(controle));
+        Assert.Empty(Directory.GetFiles(Save, GuiasRestauracao.Nome, SearchOption.AllDirectories));
+    }
+
+    [Theory]
     [InlineData("Gran Turismo®6 (Backup)", "Gran Turismo 6")]
     [InlineData("Gran Turismo®6", "Gran Turismo 6")]
     [InlineData("Grand Theft Auto IV", "GTA IV")]

@@ -64,6 +64,13 @@ internal sealed class OrganizadorSaves(string raiz, string perfil, int limiteQua
                 var caminho = Localizar(id);
                 var historico = new HistoricoSave(caminho, perfil);
                 historico.AtualizarDatas(limiteQuarentena);
+                // A recuperação da primeira publicação interrompida pode remover
+                // o último controle, inclusive se era uma cópia em quarentena.
+                if (!Registrado(caminho))
+                {
+                    _locais.Remove(id);
+                    continue;
+                }
                 var destino = Agrupar(caminho, historico);
                 if (endereco != null)
                 {

@@ -13,7 +13,7 @@ internal sealed class HistoricoSave
     private const string Controle = ".versoes.json";
     internal const string SufixoMigracao = ".migracao-ps3backup";
     private sealed record Registro(string Perfil, string Jogo, List<string> Pastas, string? Grupo = null,
-        Dictionary<string, string>? NovasDatas = null);
+        Dictionary<string, string>? NovasDatas = null, bool Publicando = false);
 
     private readonly string _pasta;
     private readonly string _perfil;
@@ -23,6 +23,8 @@ internal sealed class HistoricoSave
     private readonly List<string> _versoes;
     private readonly bool _legado;
     private bool _datasPendentes;
+    private bool _publicando;
+    private string? _controleLido;
     public string Atual => _versoes.Count == 0 ? _pasta : Path.Combine(_pasta, _versoes[^1]);
     public bool TemCopia => _legado || _versoes.Count > 0;
     public IEnumerable<string> Versoes => _legado && _versoes.Count == 0
@@ -35,6 +37,7 @@ internal sealed class HistoricoSave
 
     private HistoricoSave(string jogo, string perfil, string? grupo, int limite)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limite);
         var pasta = grupo == null ? jogo : Path.Combine(jogo, grupo);
         _pasta = pasta;
         _perfil = perfil;
@@ -49,6 +52,7 @@ internal sealed class HistoricoSave
             var pendentes = Ler(migracao);
             if (pendentes.Count != 1 || !Directory.Exists(Path.Combine(migracao, pendentes[0])))
                 throw new InvalidDataException($"Migração incompleta em {migracao}.");
+            ExigirPastaNormal(Path.Combine(migracao, pendentes[0]));
             Directory.Move(migracao, pasta);
         }
 
@@ -57,19 +61,19 @@ internal sealed class HistoricoSave
             return;
 
         ExigirPastaNormal(pasta);
-        if (File.Exists(Path.Combine(pasta, Controle)))
+        if (Path.Exists(Path.Combine(pasta, Controle)))
         {
             _versoes = Ler(pasta);
-            // Uma interrupção após excluir a quarta pasta pode deixar a lista antiga.
-            if (_versoes.Count > _limite && !Directory.Exists(Path.Combine(pasta, _versoes[0])))
-            {
-                foreach (var restante in _versoes.Skip(1))
-                    ExigirPastaNormal(Path.Combine(pasta, restante));
+            // A publicação só passa a valer depois da renomeação da pasta completa.
+            if (_publicando && !Path.Exists(Path.Combine(pasta, _versoes[^1])))
+                _versoes.RemoveAt(_versoes.Count - 1);
+            var rotacaoPendente = _versoes.Count > _limite && !Path.Exists(Path.Combine(pasta, _versoes[0]));
+            if (rotacaoPendente)
                 _versoes.RemoveAt(0);
-                Gravar(pasta, _versoes);
-            }
             foreach (var versao in _versoes)
                 ExigirPastaNormal(Path.Combine(pasta, versao));
+            if (_publicando || rotacaoPendente)
+                Gravar(pasta, _versoes);
             return;
         }
 
@@ -96,12 +100,14 @@ internal sealed class HistoricoSave
     private static bool NomeValido(string nome) =>
         LerData(nome, Formato, out _) || LerData(nome, FormatoAntigo, out _);
 
-    private string NomeDisponivel(DateTime data, HashSet<string>? reservados = null)
+    private string NomeDisponivel(DateTime data, HashSet<string>? reservados = null, bool novaVersao = false)
     {
         while (true)
         {
             var nome = data.ToString(Formato, CultureInfo.InvariantCulture);
-            if (!Path.Exists(Path.Combine(_pasta, nome)) && (reservados == null || reservados.Add(nome)))
+            if (!Path.Exists(Path.Combine(_pasta, nome)) &&
+                (!novaVersao || !Path.Exists(Path.Combine(_pasta, Protegido, nome))) &&
+                (reservados == null || reservados.Add(nome)))
                 return nome;
             if (data.Year == 9999 && data > DateTime.MaxValue.AddSeconds(-1))
                 throw new InvalidDataException($"Não há data disponível para a versão em {_pasta}.");
@@ -116,16 +122,28 @@ internal sealed class HistoricoSave
             throw new InvalidDataException($"Pasta inválida ou link local em {caminho}.");
     }
 
+    private static string LerControle(string arquivo)
+    {
+        var atributos = File.GetAttributes(arquivo);
+        if ((atributos & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new InvalidDataException($"Arquivo de controle inválido em {arquivo}.");
+        return File.ReadAllText(arquivo);
+    }
+
     private List<string> Ler(string pasta)
     {
         var arquivo = Path.Combine(pasta, Controle);
         try
         {
-            var registro = JsonSerializer.Deserialize<Registro>(File.ReadAllText(arquivo));
+            _controleLido = LerControle(arquivo);
+            var registro = JsonSerializer.Deserialize<Registro>(_controleLido);
             if (registro == null || registro.Perfil != _perfil || registro.Jogo != _jogo || registro.Grupo != _grupo
                 || registro.Pastas is not { Count: > 0 } pastas || pastas.Any(nome => !NomeValido(nome))
                 || pastas.Distinct().Count() != pastas.Count)
                 throw new InvalidDataException($"Histórico inválido ou de outro perfil em {arquivo}.");
+            if (registro.Publicando && (pasta != _pasta || registro.NovasDatas != null))
+                throw new InvalidDataException($"Publicação inválida em {arquivo}.");
+            _publicando = registro.Publicando;
             // Uma interrupção pode deixar apenas parte das pastas com o novo nome.
             // Resolve cada caminho sem alterar o disco durante a leitura.
             if (registro.NovasDatas is { Count: > 0 } plano)
@@ -155,15 +173,37 @@ internal sealed class HistoricoSave
         }
     }
 
-    private void Gravar(string pasta, List<string> pastas, Dictionary<string, string>? novasDatas = null)
+    // O arquivo pode ter sido restaurado ou editado durante um download ou diálogo.
+    internal void ConferirControle()
+    {
+        ExigirPastaNormal(_pasta);
+        var arquivo = Path.Combine(_pasta, Controle);
+        var atual = Path.Exists(arquivo) ? LerControle(arquivo) : null;
+        if (_controleLido != atual)
+            throw new InvalidDataException($"O histórico mudou em {arquivo}. Reabra o save antes de continuar.");
+    }
+
+    private void Gravar(string pasta, List<string> pastas, Dictionary<string, string>? novasDatas = null,
+        bool publicando = false)
     {
         var arquivo = Path.Combine(pasta, Controle);
+        if (pasta == _pasta)
+            ConferirControle();
+        if (pastas.Count == 0)
+        {
+            // A primeira publicação foi interrompida antes de mover qualquer arquivo.
+            File.Delete(arquivo);
+            _controleLido = null;
+            return;
+        }
         var temporario = $"{arquivo}.{Guid.NewGuid():N}.tmp";
         try
         {
-            var registro = new Registro(_perfil, _jogo, pastas, _grupo, novasDatas);
-            File.WriteAllText(temporario, JsonSerializer.Serialize(registro));
-            File.Move(temporario, arquivo, overwrite: true);
+            var registro = new Registro(_perfil, _jogo, pastas, _grupo, novasDatas, publicando);
+            var texto = JsonSerializer.Serialize(registro);
+            File.WriteAllText(temporario, texto);
+            File.Move(temporario, arquivo, overwrite: _controleLido != null);
+            _controleLido = texto;
         }
         finally
         {
@@ -241,6 +281,7 @@ internal sealed class HistoricoSave
         if (!_legado || _versoes.Count > 0)
             return;
 
+        ConferirControle();
         var migracao = _pasta + SufixoMigracao;
         var data = Directory.GetLastWriteTime(_pasta);
         var guia = Path.Combine(_pasta, GuiasRestauracao.Nome);
@@ -277,8 +318,12 @@ internal sealed class HistoricoSave
                 Directory.Move(original, _pasta);
             if (!Directory.Exists(original))
             {
-                File.Delete(Path.Combine(migracao, Controle));
-                Directory.Delete(migracao);
+                var arquivo = Path.Combine(migracao, Controle);
+                if (_controleLido != null && File.Exists(arquivo) && LerControle(arquivo) == _controleLido)
+                    File.Delete(arquivo);
+                if (!Directory.EnumerateFileSystemEntries(migracao).Any())
+                    Directory.Delete(migracao);
+                _controleLido = null;
             }
             throw;
         }
@@ -288,26 +333,30 @@ internal sealed class HistoricoSave
 
     public void Publicar(string temporaria, string? dataOriginal = null)
     {
+        ExigirPastaNormal(temporaria);
         Directory.CreateDirectory(_pasta);
         ExigirPastaNormal(_pasta);
         var data = DateTime.Now;
         if (dataOriginal != null && !LerData(dataOriginal, Formato, out data) &&
             !LerData(dataOriginal, FormatoAntigo, out data))
             throw new InvalidDataException("Nome de versão inválido.");
-        var nome = NomeDisponivel(data);
+        var nome = NomeDisponivel(data, novaVersao: _grupo == null);
 
         var destino = Path.Combine(_pasta, nome);
-        Directory.Move(temporaria, destino);
+        // Sem este registro, uma interrupção após o Move deixaria a primeira
+        // versão sem histórico, indistinguível de uma pasta particular.
+        Gravar(_pasta, [.. _versoes, nome], publicando: true);
         try
         {
-            Gravar(_pasta, [.. _versoes, nome]);
+            Directory.Move(temporaria, destino);
         }
         catch
         {
-            Directory.Move(destino, temporaria);
+            Gravar(_pasta, _versoes);
             throw;
         }
         _versoes.Add(nome);
+        Gravar(_pasta, _versoes);
         Console.WriteLine($"[Save] Versão completa em {destino}");
     }
 
@@ -316,13 +365,24 @@ internal sealed class HistoricoSave
         while (_versoes.Count > _limite)
         {
             var maisAntiga = Path.Combine(_pasta, _versoes[0]);
-            ExigirPastaNormal(_pasta);
+            ConferirControle();
             foreach (var recente in _versoes.TakeLast(_limite))
                 ExigirPastaNormal(Path.Combine(_pasta, recente));
             ExigirPastaNormal(maisAntiga);
-            Directory.Delete(maisAntiga, recursive: true);
+            // Uma falha na gravação do controle não pode apagar uma versão.
+            var retirada = Path.Combine(_pasta, $".{Guid.NewGuid():N}.tmp");
+            Directory.Move(maisAntiga, retirada);
+            try
+            {
+                Gravar(_pasta, [.. _versoes.Skip(1)]);
+            }
+            catch
+            {
+                Directory.Move(retirada, maisAntiga);
+                throw;
+            }
             _versoes.RemoveAt(0);
-            Gravar(_pasta, _versoes);
+            Directory.Delete(retirada, recursive: true);
             Console.WriteLine($"[Save] Removida a versão mais antiga em {maisAntiga}");
         }
     }

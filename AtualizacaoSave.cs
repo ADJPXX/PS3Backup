@@ -1,12 +1,11 @@
-﻿using System.Security.Cryptography;
-
-namespace PS3Backup;
+﻿namespace PS3Backup;
 
 // Uma transação por pasta de jogo. Só os arquivos novos ou divergentes vêm do PS3.
 internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQuarentena) : IDisposable
 {
     private readonly List<(ItemWebMan Item, string Local)> _pendentes = [];
-    private readonly List<(ItemWebMan Item, string Local, DateTime Inicio)> _recebidos = [];
+    private readonly Dictionary<string, (ItemWebMan Item, string Hash, DateTime Inicio)> _recebidos =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly HistoricoSave _historico = new(pasta, perfil);
     private readonly List<(Uri Url, List<ItemWebMan> Itens)> _listagens = [];
     private readonly Dictionary<string, ItemWebMan> _arquivos = new(StringComparer.OrdinalIgnoreCase);
@@ -34,11 +33,12 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         Directory.CreateDirectory(Path.GetDirectoryName(destino)!);
         var inicio = DateTime.UtcNow;
         var bytes = await cliente.BaixarArquivoAsync(item, destino, token);
+        var hash = await IndiceBackup.CalcularHashAsync(destino, token);
         var anterior = new FileInfo(local);
         if (!_mudou)
             _mudou = !TemCopia || !anterior.Exists || anterior.Length != bytes ||
-                     !await MesmoConteudoAsync(local, destino, token);
-        _recebidos.Add((item, relativo, inicio));
+                     hash != await IndiceBackup.CalcularHashAsync(local, token);
+        _recebidos.Add(local, (item, hash, inicio));
         return bytes;
     }
 
@@ -75,6 +75,15 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
                 var dados = Path.Combine(_temporaria!, "Dados");
                 if (TemCopia)
                     CompletarPasta(Atual, dados, token);
+                // A cópia local pode ter mudado enquanto outros arquivos vinham do PS3.
+                foreach (var (local, item) in _arquivos)
+                {
+                    if (_recebidos.ContainsKey(local))
+                        continue;
+                    var relativo = Path.GetRelativePath(Atual, local);
+                    if (!await indice.ConteudoConfereAsync(item, Path.Combine(dados, relativo), token))
+                        throw new InvalidDataException($"O componente local {relativo} mudou durante a cópia.");
+                }
                 suspeitas = ValidadorSave.Verificar(dados, _historico.Versoes, token);
             }
         }
@@ -98,8 +107,9 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
             resumo.RegistrarVersao();
         }
 
-        foreach (var (item, relativo, inicio) in _recebidos)
-            await indice.RegistrarAsync(item, Path.Combine(Atual, relativo), inicio, token);
+        // Registra o hash dos bytes recebidos, sem reler o arquivo após a publicação.
+        foreach (var (item, hash, inicio) in _recebidos.Values)
+            indice.Registrar(item, hash, inicio);
         token.ThrowIfCancellationRequested();
         _historico.AplicarLimite();
     }
@@ -110,7 +120,8 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         {
             var html = await cliente.LerPastaAsync(url, token);
             var depois = WebManParser.Listar(html, url, raiz);
-            if (!itens.OrderBy(i => i.Url.AbsoluteUri).SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri)))
+            if (!itens.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)
+                .SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)))
                 throw new InvalidDataException($"O jogo ainda está gravando em {url.AbsolutePath}. " +
                     "Aguardando a próxima verificação.");
         }
@@ -176,9 +187,14 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
     private async Task RegistrarQuarentenaAsync(string origem, string destino, CancellationToken token)
     {
         var indice = new IndiceBackup(destino);
-        var inicio = _recebidos[0].Inicio;
+        var inicio = _recebidos.Values.First().Inicio;
         foreach (var (local, item) in _arquivos)
         {
+            if (_recebidos.TryGetValue(local, out var recebido))
+            {
+                indice.Registrar(item, recebido.Hash, recebido.Inicio);
+                continue;
+            }
             var relativo = Path.GetRelativePath(origem, local);
             await indice.RegistrarAsync(item, Path.Combine(destino, "Dados", relativo), inicio, token);
         }
@@ -197,8 +213,11 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         {
             var relativo = Path.GetRelativePath(origem, local);
             var anterior = Path.Combine(dados, relativo);
-            if (!File.Exists(anterior) ||
-                !await MesmoConteudoAsync(anterior, Path.Combine(_temporaria!, "Dados", relativo), token))
+            if (!File.Exists(anterior))
+                return false;
+            var hash = _recebidos.TryGetValue(local, out var recebido)
+                ? recebido.Hash : await IndiceBackup.CalcularHashAsync(Path.Combine(_temporaria!, "Dados", relativo), token);
+            if (await IndiceBackup.CalcularHashAsync(anterior, token) != hash)
                 return false;
         }
         return true;
@@ -234,18 +253,9 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         }
     }
 
-    private static async Task<bool> MesmoConteudoAsync(string caminho, string novo, CancellationToken token)
-    {
-        await using var original = File.OpenRead(caminho);
-        await using var recebido = File.OpenRead(novo);
-        var hash = await SHA256.HashDataAsync(original, token);
-        var hashNovo = await SHA256.HashDataAsync(recebido, token);
-        return hash.SequenceEqual(hashNovo);
-    }
-
     public void Dispose()
     {
-        if (_temporaria != null)
+        if (_temporaria != null && Directory.Exists(_temporaria))
             Directory.Delete(_temporaria, recursive: true);
     }
 }
