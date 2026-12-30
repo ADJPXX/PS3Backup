@@ -15,6 +15,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     private bool _conectado;
     private int _falhasConsecutivas;
     private readonly RitmoListagens _ritmo = new(intervaloListagemMs);
+    private readonly bool _detalhar = Environment.GetEnvironmentVariable("PS3BACKUP_DETALHAR_HTTP") == "1";
     private long _fimUltimaResposta;
     private TimeSpan _tempoListagens;
     private TimeSpan _maisLenta;
@@ -130,6 +131,8 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                         _maisLenta = duracao;
                     if (!descoberta)
                         _ritmo.RegistrarResposta(duracao);
+                    if (_detalhar)
+                        Console.WriteLine($"[Listagem {Listagens}] Resposta {duracao:c} | Pausa {_ritmo.EsperaRestante(TimeSpan.Zero):c}");
                 }
                 _conectado = true;
                 _falhasConsecutivas = 0;
