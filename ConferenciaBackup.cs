@@ -30,6 +30,26 @@ internal sealed class ConferenciaBackup
         antes.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)
             .SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal));
 
+    public static void RegistrarDiferencas(List<ItemWebMan> antes, List<ItemWebMan> depois, string etapa)
+    {
+        // Só compara os detalhes quando as listagens já divergiram. Não consulta o PS3.
+        var originais = antes.ToLookup(i => i.Url);
+        foreach (var item in depois.Except(antes))
+        {
+            var anterior = originais[item.Url].FirstOrDefault();
+            if (anterior == null)
+                Console.WriteLine($"[{etapa}] [NOVO] {item.Url.AbsolutePath}");
+            else
+                Console.WriteLine($"[{etapa}] [ALTERADO] {item.Url.AbsolutePath} | " +
+                                  $"{Metadados(anterior)} → {Metadados(item)}");
+        }
+        foreach (var item in antes.ExceptBy(depois.Select(i => i.Url), i => i.Url))
+            Console.WriteLine($"[{etapa}] [AUSENTE] {item.Url.AbsolutePath} saiu da listagem.");
+
+        static string Metadados(ItemWebMan item) =>
+            $"{item.Tamanho?.ToString("N0") ?? "?"} bytes, {item.Modificado?.ToString("yyyy-MM-dd HH:mm:ss") ?? "data desconhecida"}";
+    }
+
     public async Task<List<ItemWebMan>> SelecionarAsync(Uri raiz, IndiceBackup indice,
         Func<Uri, Uri, Task<List<ItemWebMan>?>> ler, CancellationToken token)
     {
@@ -73,12 +93,20 @@ internal sealed class ConferenciaBackup
                 var depois = await ler(item.Url, url);
                 if (depois == null)
                     break;
-                if (MesmaListagem(itens, depois) && !depois.Any(indice.PrecisaReler))
+                bool mesma = MesmaListagem(itens, depois);
+                if (mesma && !depois.Any(indice.PrecisaReler))
                 {
+                    Console.WriteLine($"[Conferência] [SEM MUDANÇAS] {url.AbsolutePath} | {itens.Count} item(ns)");
                     _recentes[url] = itens;
                     continue;
                 }
-                Console.WriteLine($"[Conferência] Mudança ou horário ambíguo em {url.AbsolutePath}");
+                if (mesma)
+                {
+                    foreach (var arquivo in depois.Where(indice.PrecisaReler))
+                        Console.WriteLine($"[Conferência] [HORÁRIO AMBÍGUO] Relendo {arquivo.Url.AbsolutePath}");
+                }
+                else
+                    RegistrarDiferencas(itens, depois, "Conferência");
                 _recentes[url] = depois;
                 alteracoes.Add(item);
                 break;

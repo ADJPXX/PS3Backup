@@ -81,7 +81,10 @@ internal sealed class ProtecaoSave
             if (item is DirectoryInfo)
                 Copiar(item.FullName, caminho, token);
             else
+            {
                 File.Copy(item.FullName, caminho);
+                Console.WriteLine($"[Manual] [Save] Arquivo copiado para validação da proteção | {item.FullName}");
+            }
         }
     }
 }

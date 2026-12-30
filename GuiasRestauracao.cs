@@ -299,6 +299,7 @@ internal static class GuiasRestauracao
         {
             File.WriteAllText(temporario, texto, Encoding.UTF8);
             File.Move(temporario, caminho, overwrite: existe);
+            Console.WriteLine($"[Guia] {(existe ? "Atualizado" : "Criado")} em {caminho}");
         }
         finally
         {

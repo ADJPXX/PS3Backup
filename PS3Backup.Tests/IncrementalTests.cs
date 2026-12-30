@@ -265,6 +265,7 @@ public sealed class IncrementalTests : IDisposable
         var resultado = await ExecutarAsync(Jogo, nome => nome == "Jogo/dados" ? "novo" : corpo,
             Linha("dados", "22:31") + Linha("param", "22:31", tamanho));
         Assert.Equal(1, resultado.Falhas);
+        Assert.Contains("param", resultado.CriarAviso(true)!.Value.Texto);
         Assert.Equal("bom!", LerJogo("dados"));
         Assert.Equal("bom!", LerJogo("param"));
         Assert.Equal(anterior, File.ReadAllBytes(Indice));

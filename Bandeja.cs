@@ -16,6 +16,7 @@ internal sealed class Bandeja : ApplicationContext
     private readonly ContextMenuStrip _menu = new();
     private readonly NotifyIcon _icone;
     private readonly Icon _logo;
+    private bool _avisoComRegistro;
 
     public Bandeja(HttpClient http)
     {
@@ -36,6 +37,12 @@ internal sealed class Bandeja : ApplicationContext
             Text = "PS3Backup",
             ContextMenuStrip = _menu,
             Visible = true
+        };
+
+        _icone.BalloonTipClicked += (_, _) =>
+        {
+            if (_avisoComRegistro)
+                Abrir(RegistroBackup.Caminho);
         };
 
         // Inicia o primeiro ciclo quando a fila de mensagens da bandeja já está ativa.
@@ -91,13 +98,15 @@ internal sealed class Bandeja : ApplicationContext
                     : $" | {resumo.VersoesSalvas} versões preservadas";
             if (resumo.EmQuarentena > 0)
                 _estado.Text += $" | {resumo.EmQuarentena} em quarentena";
-            if (resumo.NovasQuarentenas + resumo.Rejeitadas > 0)
-                _icone.ShowBalloonTip(8000, "PS3Backup | Atenção aos saves",
-                    $"{resumo.NovasQuarentenas} nova(s) cópia(s) em quarentena e {resumo.Rejeitadas} rejeitada(s). " +
-                    (comRegistro ? "Histórico preservado. Consulte o registro." :
-                                   "Histórico preservado. Registro indisponível."), ToolTipIcon.Warning);
-            if (resumo.Falhas > 0)
-                _estado.Text += $" | {resumo.Falhas} falha(s)";
+            if (resumo.CriarAviso(comRegistro) is { } aviso)
+            {
+                _avisoComRegistro = comRegistro;
+                _icone.ShowBalloonTip(10000, aviso.Titulo, aviso.Texto, ToolTipIcon.Warning);
+            }
+            if (resumo.Rejeitadas > 0)
+                _estado.Text += $" | {resumo.Rejeitadas} rejeitada(s)";
+            if (resumo.Falhas > resumo.Rejeitadas)
+                _estado.Text += $" | {resumo.Falhas - resumo.Rejeitadas} outra(s) falha(s)";
             if (!comRegistro)
                 _estado.Text += " | Registro indisponível";
         }
@@ -123,8 +132,6 @@ internal sealed class Bandeja : ApplicationContext
         ResumoBackup resumo;
         try
         {
-            var escopo = somenteSaves ? "saves" : "todas as categorias";
-            Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Verificando {escopo}");
             resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento, somenteSaves);
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
@@ -191,6 +198,7 @@ internal sealed class Bandeja : ApplicationContext
         _proteger.Enabled = false;
         string mensagem;
         var icone = MessageBoxIcon.Information;
+        string? selecionada = null;
         try
         {
             var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
@@ -206,7 +214,8 @@ internal sealed class Bandeja : ApplicationContext
             };
             if (seletor.ShowDialog() != DialogResult.OK || _cancelamento.IsCancellationRequested)
                 return;
-            var protecao = new ProtecaoSave(config, seletor.SelectedPath);
+            selecionada = seletor.SelectedPath;
+            var protecao = new ProtecaoSave(config, selecionada);
             var anterior = protecao.Anterior;
             var pergunta = $"Proteger esta versão fora da rotação automática?\n\n{protecao.Versao}";
             if (anterior != null)
@@ -215,7 +224,10 @@ internal sealed class Bandeja : ApplicationContext
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
             var token = _cancelamento.Token;
+            using var registro = RegistroBackup.TentarAbrir();
+            Console.WriteLine($"[Manual] [Save] Protegendo {protecao.Versao}");
             var destino = await Task.Run(() => protecao.Proteger(anterior != null, token), token);
+            Console.WriteLine($"[Manual] [Save] [PROTEGIDA] {protecao.Versao} | Destino {destino}");
             mensagem = $"Cópia protegida em\n{destino}";
         }
         catch (OperationCanceledException) when (_cancelamento.IsCancellationRequested)
@@ -226,6 +238,8 @@ internal sealed class Bandeja : ApplicationContext
                                    or InvalidDataException or ArgumentException or InvalidOperationException
                                    or IOException or UnauthorizedAccessException or NotSupportedException)
         {
+            using var registro = RegistroBackup.TentarAbrir();
+            Console.Error.WriteLine($"[Manual] [Save] [FALHA NA PROTEÇÃO] {selecionada} | {ex.Message}");
             mensagem = ex.Message;
             icone = MessageBoxIcon.Warning;
         }

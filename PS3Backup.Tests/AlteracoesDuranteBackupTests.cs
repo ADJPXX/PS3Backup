@@ -3,6 +3,7 @@ using Xunit;
 
 namespace PS3Backup.Tests;
 
+[Collection("Registro do console")]
 public sealed class AlteracoesDuranteBackupTests : IDisposable
 {
     private const string Perfil = "00000006";
@@ -82,6 +83,7 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
             _ => null
         });
         Assert.Equal((2, 1), (resumo.VersoesSalvas, resumo.Falhas));
+        Assert.Contains(Jogo, resumo.CriarAviso(true)!.Value.Texto);
         Assert.Single(Historico("JOGO").Versoes);
         Assert.Single(Historico("NOVO").Versoes);
     }
@@ -158,6 +160,8 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
     [Fact]
     public async Task MudancaContinuaNaConferenciaNaoSubstituiVersaoEstavelNemIniciaOutraRodada()
     {
+        var log = new StringWriter();
+        using var registro = new RegistroBackup(log);
         var resumo = await ExecutarAsync(rota => rota switch
         {
             Save => Lista(Pasta("JOGO")),
@@ -166,6 +170,16 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
             _ => null
         });
         Assert.Equal(1, resumo.Rejeitadas);
+        resumo.ExibirDestaques();
+        Assert.Contains($"[Conferência] [ALTERADO] {Jogo}dados", log.ToString());
+        Assert.Contains($"[Save | antes do download] [ALTERADO] {Jogo}dados", log.ToString());
+        var detalhes = log.ToString().Split("[DESTAQUES]").Last();
+        Assert.Contains("[Inicial] [CÓPIA PRESERVADA]", detalhes);
+        Assert.Contains(Path.GetFullPath(Historico("JOGO").Atual), detalhes);
+        Assert.Contains("[Conferência] [REJEITADA]", detalhes);
+        Assert.Contains("antes do download", detalhes);
+        Assert.Contains("Histórico preservado", detalhes);
+        Assert.Contains(Path.Combine("ABC", "JOGO"), resumo.CriarAviso(true)!.Value.Texto);
         Assert.Single(Historico("JOGO").Versoes);
         Assert.Equal(2, _pedidos.Count(r => r == Save));
         Assert.Single(_pedidos, r => r == Jogo + "dados");
@@ -194,6 +208,36 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         Assert.Equal("novo", File.ReadAllText(Local("WebMan/wm_config.bin")));
         Assert.DoesNotContain(Tmp + "ignorado", _pedidos);
         Assert.Equal(2, _pedidos.Count(r => r == Tmp));
+    }
+
+    [Fact]
+    public async Task RegistraCadaArquivoInalteradoEAsDuasPassagensComHora()
+    {
+        const string sistema = Trophy + "_TROPSYS_/";
+        HttpContent? Responder(string rota) => rota switch
+        {
+            Save => Lista(Pasta("JOGO")),
+            Jogo => Lista(Sfo + Arquivo("dados")),
+            Trophy => Lista(Pasta("_TROPSYS_")),
+            sistema => Lista(Arquivo("trop")),
+            Jogo + "dados" or sistema + "trop" => new StringContent("bom!"),
+            _ => null
+        };
+
+        await ExecutarAsync(Responder);
+        var log = new StringWriter();
+        using var registro = new RegistroBackup(log);
+        var resumo = await ExecutarAsync(Responder);
+        Assert.Null(resumo.CriarAviso(true));
+        Assert.Equal(0, resumo.Arquivos);
+        Assert.Equal(4, resumo.Inalterados);
+        Assert.Equal(10, _pedidos.Count);
+        var linhas = log.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.All(linhas, l => Assert.Matches(@"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\] ", l));
+        foreach (var url in new[] { Jogo + "PARAM.SFO", Jogo + "dados", sistema + "trop", Config })
+            Assert.Contains(linhas, l => l.Contains($"[INALTERADO] {url}"));
+        foreach (var url in new[] { Jogo, sistema, Config })
+            Assert.Contains(linhas, l => l.Contains("[Conferência]") && l.Contains($"[SEM MUDANÇAS] {url}"));
     }
 
     [Fact]

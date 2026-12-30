@@ -31,14 +31,15 @@ public sealed class RegistroBackupTests
     }
 
     [Fact]
-    public void RotacionaEmDoisMibEMantemUmUnicoAnterior()
+    public void RotacionaEmTrintaEDoisMibEMantemUmUnicoAnterior()
     {
         var pasta = Directory.CreateTempSubdirectory("PS3BackupLog-");
         try
         {
             var caminho = Path.Combine(pasta.FullName, "PS3Backup.log");
             File.WriteAllText(caminho + ".1", "registro mais antigo");
-            File.WriteAllText(caminho, new string('a', 2 * 1024 * 1024));
+            using (var antigo = File.Create(caminho))
+                antigo.SetLength(32 * 1024 * 1024);
 
             using (var registro = RegistroBackup.TentarAbrir(caminho))
             {
@@ -47,8 +48,8 @@ public sealed class RegistroBackupTests
                 Console.Error.WriteLine("erro");
                 using var leitura = File.Open(caminho, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var leitor = new StreamReader(leitura);
-                Assert.Equal("saída", leitor.ReadLine());
-                Assert.Equal("erro", leitor.ReadLine());
+                Assert.EndsWith("] saída", leitor.ReadLine());
+                Assert.EndsWith("] erro", leitor.ReadLine());
             }
             using (var registro = RegistroBackup.TentarAbrir(caminho))
             {
@@ -56,14 +57,73 @@ public sealed class RegistroBackupTests
                 Console.WriteLine("segundo ciclo");
             }
 
-            Assert.Equal(["saída", "erro", "segundo ciclo"], File.ReadAllLines(caminho));
-            Assert.Equal(2 * 1024 * 1024, new FileInfo(caminho + ".1").Length);
+            Assert.Equal(["saída", "erro", "segundo ciclo"], File.ReadLines(caminho).Select(l => l[26..]));
+            Assert.Equal(32 * 1024 * 1024, new FileInfo(caminho + ".1").Length);
             Assert.Equal(2, pasta.GetFiles().Length);
         }
         finally
         {
             pasta.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TodasAsLinhasRecebemHorarioInclusiveSucessoETrechos(bool manterConsole)
+    {
+        var destino = new StringWriter();
+        using (new RegistroBackup(destino, manterConsole))
+        {
+            Console.Write("Conferindo ");
+            Console.WriteLine("pasta");
+            Console.WriteLine("Sem mudanças\r\nCópia concluída");
+            Console.Error.WriteLine("Falha\ndetalhe");
+        }
+        var linhas = destino.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.All(linhas, l => Assert.Matches(@"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\] ", l));
+        Assert.Equal(["Conferindo pasta", "Sem mudanças", "Cópia concluída", "Falha", "detalhe"],
+            linhas.Select(l => l[26..]));
+    }
+
+    [Fact]
+    public void AvisoIdentificaSaveEMotivoMesmoComVariasOcorrencias()
+    {
+        var resumo = new ResumoBackup();
+        resumo.RegistrarFalha("Trophy", "HTTP 500", item: "NPWR00132_00");
+        resumo.IniciarConferencia();
+        resumo.RegistrarSave("00000006", @"D:\Save", @"D:\Save\Gran Turismo 6\BCJS37016-GAME6",
+            new(SituacaoSave.Rejeitado, "O jogo ainda está gravando. " + new string('a', 400)));
+        var aviso = resumo.CriarAviso(true)!.Value;
+        Assert.Contains("REJEITADA", aviso.Titulo);
+        Assert.Contains(@"Gran Turismo 6\BCJS37016-GAME6", aviso.Texto);
+        Assert.Contains("00000006", aviso.Texto);
+        Assert.Contains("Conferência", aviso.Texto);
+        Assert.Contains("ainda está gravando", aviso.Texto);
+        Assert.Contains("Mais 1", aviso.Texto);
+        Assert.Contains("Clique", aviso.Texto);
+        Assert.True(aviso.Texto.Length <= 255);
+        Assert.Contains("Registro indisponível", resumo.CriarAviso(false)!.Value.Texto);
+    }
+
+    [Fact]
+    public void ListaArquivosNovosRemovidosEAlteradosSemRepetirInalterados()
+    {
+        var log = new StringWriter();
+        using var registro = new RegistroBackup(log);
+        static ItemWebMan Item(string nome, long tamanho) =>
+            new(new Uri($"http://ps3/dev_hdd0/home/00000006/savedata/JOGO/{nome}"), nome, false, tamanho);
+
+        ConferenciaBackup.RegistrarDiferencas(
+            [Item("igual", 1), Item("removido", 2), Item("dados", 3)],
+            [Item("novo", 5), Item("dados", 4), Item("igual", 1)], "Conferência");
+
+        var linhas = log.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, linhas.Length);
+        Assert.Contains(linhas, l => l.Contains("[NOVO]") && l.Contains("/novo"));
+        Assert.Contains(linhas, l => l.Contains("[AUSENTE]") && l.Contains("/removido"));
+        Assert.Contains(linhas, l => l.Contains("[ALTERADO]") && l.Contains("/dados") &&
+                                     l.Contains("3 bytes") && l.Contains("4 bytes"));
     }
 
     [Fact]

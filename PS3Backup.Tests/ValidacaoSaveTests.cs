@@ -62,7 +62,9 @@ public sealed class ValidacaoSaveTests : IDisposable
         _dados["dados"][0] = 2;
         Assert.Equal(1, (await ExecutarAsync(2, mudarNaConsulta: 2)).Rejeitadas);
         Assert.Equal([Raiz, Jogo, Jogo, Raiz], _pedidos);
-        Assert.Equal(1, (await ExecutarAsync(2, mudarNaConsulta: 3)).Rejeitadas);
+        var apos = await ExecutarAsync(2, mudarNaConsulta: 3);
+        Assert.Equal(1, apos.Rejeitadas);
+        Assert.Contains("após o download", apos.CriarAviso(true)!.Value.Texto);
         Assert.Equal([Raiz, Jogo, Jogo, Jogo + "dados", Jogo, Raiz], _pedidos);
         Assert.Equal(antes, File.ReadAllBytes(Indice));
         Assert.Single(Historico.Versoes);
@@ -138,6 +140,11 @@ public sealed class ValidacaoSaveTests : IDisposable
         _dados["ICON0.PNG"] = "abc"u8.ToArray();
         var isolada = await ExecutarAsync(1);
         Assert.Equal((1, 0, 0), (isolada.NovasQuarentenas, isolada.VersoesSalvas, isolada.Falhas));
+        var aviso = isolada.CriarAviso(true)!.Value;
+        Assert.Contains("NOVA QUARENTENA", aviso.Titulo);
+        Assert.Contains(Path.Combine("ABC", "JOGO"), aviso.Texto);
+        Assert.Contains("PARAM.PFD", aviso.Texto);
+        Assert.Contains("ICON0.PNG", aviso.Texto);
         var caminho = Assert.Single(Quarentena.Versoes);
         var relatorio = File.ReadAllText(Path.Combine(caminho, "DIAGNOSTICO.txt"));
         Assert.Contains("PARAM.PFD", relatorio);
@@ -147,6 +154,7 @@ public sealed class ValidacaoSaveTests : IDisposable
         Assert.False(File.Exists(Indice));
         var repetida = await ExecutarAsync(1);
         Assert.Equal((1, 0, 0), (repetida.EmQuarentena, repetida.NovasQuarentenas, repetida.Arquivos));
+        Assert.Null(repetida.CriarAviso(true));
         Assert.Equal([Raiz, Jogo, Raiz, Jogo], _pedidos);
 
         _dados["PARAM.PFD"] = SaveSimulado.Pfd();

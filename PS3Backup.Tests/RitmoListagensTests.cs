@@ -125,6 +125,48 @@ public class RitmoListagensTests
         Assert.Equal(TimeSpan.Zero, ritmo.EsperaRestante(TimeSpan.FromSeconds(1)));
     }
 
+    [Theory]
+    [InlineData(50, 550)]
+    [InlineData(65, 535)]
+    [InlineData(70, 530)]
+    [InlineData(75, 525)]
+    [InlineData(80, 560)]
+    [InlineData(100, 700)]
+    public void RemoveSoAFolgaDepoisDeDozeRespostasRapidas(int ms, int repouso)
+    {
+        var ritmo = new RitmoListagens(1500);
+        ritmo.IniciarIncremental();
+        var duracao = TimeSpan.FromMilliseconds(ms);
+        for (int i = 0; i < 11; i++)
+            ritmo.RegistrarResposta(duracao);
+        Assert.True(ritmo.EsperaRestante(TimeSpan.Zero) >= TimeSpan.FromMilliseconds(550));
+        ritmo.RegistrarResposta(duracao);
+        var pausa = ritmo.EsperaRestante(TimeSpan.Zero);
+        Assert.Equal(TimeSpan.FromMilliseconds(repouso), pausa);
+        Assert.True(duracao + pausa >= TimeSpan.FromMilliseconds(600));
+        Assert.True(pausa >= duracao * 7);
+    }
+
+    [Theory]
+    [InlineData(125, 600)]
+    [InlineData(130, 600)]
+    [InlineData(131, 700)]
+    public void RecuperacaoParcialExigePicoPequenoETresLeiturasRapidas(int pico, int esperado)
+    {
+        var ritmo = new RitmoListagens(1500);
+        ritmo.IniciarIncremental();
+        var rapida = TimeSpan.FromMilliseconds(70);
+        for (int i = 0; i < 12; i++)
+            ritmo.RegistrarResposta(rapida);
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(pico));
+        Assert.Equal(TimeSpan.FromMilliseconds(1000 - pico), ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(rapida);
+        ritmo.RegistrarResposta(rapida);
+        Assert.Equal(TimeSpan.FromMilliseconds(700), ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(rapida);
+        Assert.Equal(TimeSpan.FromMilliseconds(esperado), ritmo.EsperaRestante(TimeSpan.Zero));
+    }
+
     [Fact]
     public void PequenaOscilacaoAumentaPausaImediatamenteMasPreservaHistoricoEstavel()
     {
@@ -133,13 +175,13 @@ public class RitmoListagensTests
         ritmo.IniciarIncremental();
         for (int i = 0; i < 12; i++)
             ritmo.RegistrarResposta(resposta);
-        Assert.Equal(TimeSpan.FromMilliseconds(550), ritmo.EsperaRestante(TimeSpan.Zero));
+        Assert.Equal(TimeSpan.FromMilliseconds(530), ritmo.EsperaRestante(TimeSpan.Zero));
         ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(101));
         Assert.Equal(TimeSpan.FromMilliseconds(707), ritmo.EsperaRestante(TimeSpan.Zero));
         for (int i = 1; i <= 10; i++)
         {
             ritmo.RegistrarResposta(resposta);
-            Assert.Equal(TimeSpan.FromMilliseconds(550), ritmo.EsperaRestante(TimeSpan.Zero));
+            Assert.Equal(TimeSpan.FromMilliseconds(i < 3 ? 550 : 530), ritmo.EsperaRestante(TimeSpan.Zero));
         }
     }
 
@@ -293,7 +335,7 @@ public class RitmoListagensTests
             Assert.Equal(TimeSpan.FromMilliseconds(700), ritmo.EsperaRestante(TimeSpan.Zero));
         }
         ritmo.RegistrarResposta(duracao);
-        Assert.Equal(TimeSpan.FromMilliseconds(550), ritmo.EsperaRestante(TimeSpan.Zero));
+        Assert.Equal(TimeSpan.FromMilliseconds(525), ritmo.EsperaRestante(TimeSpan.Zero));
     }
 
     [Fact]
@@ -345,6 +387,67 @@ public class RitmoListagensTests
             ritmo.RegistrarResposta(duracao);
             Assert.True(duracao + ritmo.EsperaRestante(TimeSpan.Zero) >= TimeSpan.FromSeconds(1));
         }
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(1119)]
+    [InlineData(1499)]
+    public void PrimeiraConexaoLentaSoRetomaDepoisDeTresConfirmacoesEAquecimento(int inicial)
+    {
+        var ritmo = new RitmoListagens(1500);
+        ritmo.IniciarIncremental();
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(inicial), conexaoInicial: true);
+        foreach (var ms in new[] { 71, 65, 72 })
+        {
+            Assert.Equal(TimeSpan.FromSeconds(3), ritmo.EsperaRestante(TimeSpan.Zero));
+            ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(ms));
+        }
+        Assert.Equal(Normal, ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(Rapida);
+        Assert.Equal(Normal, ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(Rapida);
+        Assert.Equal(TimeSpan.FromMilliseconds(900), ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(500));
+        for (int i = 0; i < 15; i++)
+            ritmo.RegistrarResposta(Rapida);
+        Assert.Equal(TimeSpan.FromSeconds(3), ritmo.EsperaRestante(TimeSpan.Zero));
+    }
+
+    [Theory]
+    [InlineData(1500, true, 60)]
+    [InlineData(7000, true, 60)]
+    [InlineData(1119, false, 60)]
+    [InlineData(1119, true, 101)]
+    [InlineData(1119, true, 500)]
+    public void MantemRecuoSeNaoForAConexaoInicialOuHouverNovoSinalDeLentidao(int inicial, bool primeira, int outra)
+    {
+        var ritmo = new RitmoListagens(1500);
+        ritmo.IniciarIncremental();
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(inicial), conexaoInicial: primeira);
+        ritmo.RegistrarResposta(Rapida);
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(outra));
+        for (int i = 0; i < 15; i++)
+            ritmo.RegistrarResposta(Rapida);
+        Assert.Equal(TimeSpan.FromSeconds(3), ritmo.EsperaRestante(TimeSpan.Zero));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ErroOuDownloadInterrompeConfirmacoesDepoisDaConexaoLenta(bool erro)
+    {
+        var ritmo = new RitmoListagens(1500);
+        ritmo.IniciarIncremental();
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(1119), conexaoInicial: true);
+        ritmo.RegistrarResposta(Rapida);
+        if (erro)
+            ritmo.Recuar();
+        else
+            ritmo.DesativarAceleracao();
+        for (int i = 0; i < 15; i++)
+            ritmo.RegistrarResposta(Rapida);
+        Assert.Equal(TimeSpan.FromSeconds(3), ritmo.EsperaRestante(TimeSpan.Zero));
     }
 
     [Theory]

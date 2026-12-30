@@ -30,7 +30,14 @@ public static class Program
         }
 
         if (organizar)
-            return OrganizarLocalmente(Configuracao.CaminhoPadrao(), trofeus: args[0] == "--organizar-trofeus");
+        {
+            using var registro = RegistroBackup.TentarAbrir(manterConsole: true);
+            bool trofeus = args[0] == "--organizar-trofeus";
+            Console.WriteLine($"[Manual] Organizando {(trofeus ? "troféus" : "saves")} no computador.");
+            var codigo = OrganizarLocalmente(Configuracao.CaminhoPadrao(), trofeus);
+            Console.WriteLine(codigo == 0 ? "[Manual] Organização concluída." : "[Manual] Organização com falhas.");
+            return codigo;
+        }
 
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
@@ -93,6 +100,7 @@ public static class Program
             cancelamento.Cancel();
         }
 
+        using var registro = RegistroBackup.TentarAbrir(manterConsole: true);
         Console.CancelKeyPress += Cancelar;
         try
         {
@@ -114,6 +122,7 @@ public static class Program
         CancellationToken cancelamento, bool somenteSaves = false)
     {
         var tempo = Stopwatch.StartNew();
+        Console.WriteLine(somenteSaves ? "[INÍCIO] Verificando saves" : "[INÍCIO] Verificando todas as categorias");
         var resumo = new ResumoBackup();
         try
         {
@@ -130,10 +139,11 @@ public static class Program
         }
         finally
         {
-            Console.WriteLine($"\nResumo | {resumo.Arquivos} arquivo(s) baixado(s) | " +
+            resumo.ExibirDestaques();
+            Console.WriteLine($"Resumo | {resumo.Arquivos} arquivo(s) baixado(s) | " +
                               $"{resumo.Inalterados} inalterado(s) | {resumo.VersoesSalvas} cópia(s) preservada(s) | " +
                               $"{resumo.EmQuarentena} em quarentena | {resumo.Rejeitadas} rejeitada(s) | " +
-                              $"{resumo.Falhas} falha(s) | " +
+                              $"{resumo.Falhas - resumo.Rejeitadas} outra(s) falha(s) | " +
                               $"{resumo.Bytes:N0} bytes transferidos | Tempo decorrido: {tempo.Elapsed:hh\\:mm\\:ss\\.fff}");
         }
         return resumo;

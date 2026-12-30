@@ -6,11 +6,23 @@ Aplicativo para Windows em .NET 10 que copia saves, troféus e configurações d
 
 Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Na abertura ele verifica todas as categorias. Depois verifica os saves a cada 5 minutos e os troféus e configurações a cada 10 minutos. Para usar novamente após reiniciar o Windows, abra o executável.
 
-Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Quando atinge 2 MiB, o ciclo seguinte guarda o registro anterior em `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
+Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Ao atingir 32 MiB, a próxima abertura guarda o registro anterior em `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
 
 **Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`.
 
 Os intervalos contam entre os inícios das verificações. Se uma cópia demorar, o programa pula os horários vencidos e evita sobreposições. **Fazer backup agora** verifica todas as categorias e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
+
+## Como localizar o resultado de cada pasta
+
+Escolha **Abrir registro** na bandeja ou clique no alerta do Windows. O arquivo `PS3Backup.log` registra a data e a hora local de cada ação com milissegundos, na bandeja, em `--uma-vez` e nos comandos de organização local. As linhas de sucesso também recebem horário. Para ver o último ciclo, vá ao fim do arquivo e procure por `[INÍCIO]` ou pelo identificador da pasta, como `BCJS37016-GAME6`.
+
+- `[Inicial]` identifica a primeira passagem e `[Conferência]` identifica a segunda. O registro mostra cada pasta e cada arquivo conferido, inclusive os inalterados. Uma listagem sem mudanças na segunda passagem confirma os metadados da pasta.
+- `[RECEBIDO]` indica um componente do save ainda em validação. `[CÓPIA PRESERVADA]` mostra o jogo, o identificador, o perfil, os arquivos recebidos e reutilizados e o caminho da versão publicada. `[ROTAÇÃO]` indica a versão antiga removida.
+- `[NOVA QUARENTENA]` informa os motivos e o destino da cópia suspeita. `[JÁ EM QUARENTENA]` indica uma cópia já conhecida, sem um novo alerta. O relatório completo fica em `DIAGNOSTICO.txt` na pasta datada da quarentena.
+- `[REJEITADA]` indica por que a atualização não entrou no histórico. Por exemplo, o jogo pode ter voltado a gravar durante o download. Esse evento, por si só, não comprova corrupção. `[FALHA]` e `[AVISO]` identificam outros problemas.
+- `[DESTAQUES]` reúne as ocorrências importantes antes do resumo, com o horário original de cada evento. Uma versão pode ser preservada e outra atualização do mesmo save ser rejeitada minutos depois. Os dois resultados aparecem na ordem em que aconteceram. O resumo separa rejeições das demais falhas.
+
+O alerta mostra o horário, a pasta, a etapa e o motivo da ocorrência principal. Se houver mais ocorrências no ciclo, ele informa quantas restam. O programa evita alertas repetidos por indisponibilidade do console ou por uma quarentena já conhecida.
 
 ## Histórico dos saves
 
@@ -124,7 +136,7 @@ A conferência mantém os intervalos entre requisições e pode dobrar o número
 
 Com um índice existente, o aplicativo continua conferindo todas as subpastas. A data de uma pasta pode permanecer igual quando o conteúdo de um arquivo muda. Cada listagem termina antes da próxima, e o cálculo dos hashes locais aproveita o intervalo entre consultas.
 
-O primeiro descanso dura 1,5 s. Após duas respostas seguidas de até 120 ms cada ou três de até 180 ms cada, o aplicativo pode iniciar uma listagem por segundo. Com três respostas seguidas de até 120 ms cada, o intervalo mínimo entre inícios passa para 750 ms. Nessa etapa, o descanso após cada resposta dura pelo menos 700 ms e pelo menos sete vezes a duração da resposta.
+Em condições normais, o primeiro descanso dura 1,5 s. Após duas respostas seguidas de até 120 ms cada ou três de até 180 ms cada, o aplicativo pode iniciar uma listagem por segundo. Com três respostas seguidas de até 120 ms cada, o intervalo mínimo entre inícios passa para 750 ms. Nessa etapa, o descanso após cada resposta dura pelo menos 700 ms e pelo menos sete vezes a duração da resposta.
 
 Com seis respostas consecutivas de até 100 ms, o intervalo mínimo entre inícios passa para 650 ms e o descanso mínimo para 600 ms. Com dez, os mínimos passam para 600 ms e 550 ms. Em todas as etapas abaixo de um segundo, o descanso também precisa durar pelo menos sete vezes o tempo da última resposta.
 
@@ -132,10 +144,13 @@ Após 12 respostas seguidas de até 180 ms, o programa usa a média das seis mai
 
 - Pode voltar ao intervalo de 750 ms se a última resposta e a média forem de até 120 ms.
 - Pode voltar ao intervalo de 600 ms se as seis respostas forem de até 120 ms e tanto a última quanto a média forem de até 100 ms.
+- Se apenas uma das seis respostas passou de 120 ms, sem exceder 130 ms, o intervalo de 650 ms pode ser retomado após três respostas de até 100 ms, com média das seis de até 100 ms.
 
-A conferência final usa as mesmas regras da primeira passagem. Todas as pastas continuam sendo verificadas.
+Após 12 respostas seguidas de até 120 ms, com as últimas três de até 100 ms e média das seis mais recentes de até 85 ms, o descanso pode cair para 525 ms. O programa mantém pelo menos 600 ms entre inícios e sete vezes a duração da última resposta como descanso nessa etapa. A conferência final usa as mesmas regras da primeira passagem. Todas as pastas continuam sendo verificadas.
 
-Acima de 120 ms, o intervalo entre inícios volta a ser de pelo menos um segundo. Acima de 180 ms, a pausa volta a 1,5 s. Uma resposta de 500 ms ou mais ou um erro transitório durante a verificação aumenta a pausa para 3 s pelo restante da execução. O primeiro download também encerra a aceleração.
+Acima de 120 ms, o intervalo entre inícios volta a ser de pelo menos um segundo. Acima de 180 ms, a pausa volta a 1,5 s. Uma resposta de 500 ms ou mais durante o ciclo ou um erro transitório com o console conectado aumenta a pausa para 3 s pelo restante da execução. O primeiro download também encerra a aceleração.
+
+Há uma exceção para a primeira tentativa de conexão no endereço configurado. Se a primeira listagem levar de 500 ms a menos de 1,5 s, o aplicativo mantém pausas de 3 s antes das próximas três listagens previstas. Só reinicia o ritmo gradual a partir de 1,5 s se as três levarem até 100 ms cada. Qualquer demora maior nessas três leituras, erro, download ou descoberta de outro endereço cancela a retomada. Uma primeira resposta de 1,5 s ou mais mantém a pausa de 3 s. Nenhuma consulta extra é feita.
 
 Para acompanhar o desempenho, consulte as linhas `[Conferência]` e `[HTTP]` do registro. Elas mostram quantas listagens foram recebidas antes da conferência e no total, a duração média e máxima das respostas e a quantidade de novas tentativas. O resumo do ciclo inclui o tempo das pausas e do trabalho no PC.
 

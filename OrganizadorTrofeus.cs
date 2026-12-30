@@ -113,7 +113,7 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
-                resumo.RegistrarFalha("Trophy", $"{id} | {ex.Message}");
+                resumo.RegistrarFalha("Trophy", ex.Message, item: $"{perfil} | {id}");
             }
         }
     }

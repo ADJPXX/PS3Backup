@@ -357,7 +357,7 @@ internal sealed class HistoricoSave
         }
         _versoes.Add(nome);
         Gravar(_pasta, _versoes);
-        Console.WriteLine($"[Save] Versão completa em {destino}");
+        Console.WriteLine($"[Save] [PUBLICAÇÃO] {_grupo ?? "Histórico"} | {destino}");
     }
 
     public void AplicarLimite()
@@ -383,7 +383,7 @@ internal sealed class HistoricoSave
             }
             _versoes.RemoveAt(0);
             Directory.Delete(retirada, recursive: true);
-            Console.WriteLine($"[Save] Removida a versão mais antiga em {maisAntiga}");
+            Console.WriteLine($"[Save] [ROTAÇÃO] {_grupo ?? "Histórico"} | Removida a versão mais antiga em {maisAntiga}");
         }
     }
 }

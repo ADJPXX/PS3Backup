@@ -152,6 +152,7 @@ internal sealed class IndiceBackup
 
             File.Move(temporario, _arquivo, overwrite: true);
             _alterado = false;
+            Console.WriteLine($"[Índice] Atualizado em {_arquivo} | {_itens.Count} registro(s)");
         }
         finally
         {

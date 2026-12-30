@@ -82,7 +82,7 @@ internal sealed class OrganizadorSaves(string raiz, string perfil, int limiteQua
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 _conflitos.Add(id);
-                resumo.RegistrarFalha("Organização de saves", $"{id} | {ex.Message}");
+                resumo.RegistrarFalha("Organização de saves", ex.Message, item: $"{perfil} | {id}");
             }
         }
     }

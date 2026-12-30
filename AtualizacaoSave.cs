@@ -14,6 +14,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
 
     public string Atual => _historico.Atual;
     public bool TemCopia => _historico.TemCopia;
+    public ResultadoSave? Resultado { get; private set; }
 
     public void RegistrarListagem(Uri url, string local, List<ItemWebMan> itens)
     {
@@ -45,8 +46,24 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
     public async Task ConfirmarAsync(ClienteWebMan cliente, Uri raiz, IndiceBackup indice,
         ResumoBackup resumo, CancellationToken token)
     {
+        try
+        {
+            await ValidarEPublicarAsync(cliente, raiz, indice, resumo, token);
+        }
+        catch (InvalidDataException ex) when (Resultado == null)
+        {
+            Resultado = new(SituacaoSave.Rejeitado, $"{ex.Message} Histórico preservado.");
+        }
+    }
+
+    private async Task ValidarEPublicarAsync(ClienteWebMan cliente, Uri raiz, IndiceBackup indice,
+        ResumoBackup resumo, CancellationToken token)
+    {
         if (_arquivos.Count == 0 && !TemCopia)
+        {
+            Resultado = new(SituacaoSave.Vazio, "Nenhum arquivo para copiar.");
             return;
+        }
         if (!_arquivos.TryGetValue(Path.Combine(Atual, "PARAM.SFO"), out var sfo))
             throw new InvalidDataException("PARAM.SFO ausente na listagem do save.");
         if (sfo.Tamanho is < 20 or > 1024 * 1024)
@@ -59,19 +76,35 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         {
             if (await LocalizarQuarentenaAsync(token) is { } isolado)
             {
-                resumo.RegistrarQuarentena(isolado, nova: false);
+                Resultado = new(SituacaoSave.JaIsolado, "Mesmos arquivos da cópia isolada. Sem nova transferência.",
+                    Path.GetRelativePath(pasta, isolado));
                 return;
             }
+            Console.WriteLine($"[Save] [ESTABILIDADE] {raiz.AbsolutePath} | Aguardando o fim da gravação.");
             await cliente.AguardarGravacaoAsync(token);
-            await ConferirListagensAsync(cliente, raiz, token);
+            await ConferirListagensAsync(cliente, raiz, "antes do download", token);
             foreach (var (item, local) in _pendentes)
             {
                 Console.WriteLine($"[Save] Baixando {item.Url.AbsolutePath}");
-                resumo.RegistrarDownload(item.Url, await ReceberAsync(cliente, item, local, token));
+                try
+                {
+                    var bytes = await ReceberAsync(cliente, item, local, token);
+                    resumo.RegistrarDownload(item.Url, bytes);
+                    Console.WriteLine($"[Save] [RECEBIDO] {item.Url.AbsolutePath} | {bytes:N0} bytes em validação");
+                }
+                catch (InvalidDataException ex)
+                {
+                    throw new InvalidDataException($"{item.Nome} | {ex.Message}", ex);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException
+                                           or UnauthorizedAccessException)
+                {
+                    throw new IOException($"Falha em {item.Url.AbsolutePath} | {ex.Message}", ex);
+                }
             }
             // Uma nova gravação também pode começar durante um download
             // que devolveu os mesmos bytes da versão local.
-            await ConferirListagensAsync(cliente, raiz, token);
+            await ConferirListagensAsync(cliente, raiz, "após o download", token);
             if (_mudou)
             {
                 var dados = Path.Combine(_temporaria!, "Dados");
@@ -85,7 +118,9 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
                     var relativo = Path.GetRelativePath(Atual, local);
                     if (!await indice.ConteudoConfereAsync(item, Path.Combine(dados, relativo), token))
                         throw new InvalidDataException($"O componente local {relativo} mudou durante a cópia.");
+                    Console.WriteLine($"[Save] [REUTILIZADO] {item.Url.AbsolutePath} | Cópia local conferida.");
                 }
+                Console.WriteLine($"[Save] [VALIDAÇÃO] {raiz.AbsolutePath} | Conferindo estrutura e histórico.");
                 suspeitas = ValidadorSave.Verificar(dados, _historico.Versoes, token);
             }
         }
@@ -100,13 +135,21 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
             File.Move(guia, Path.Combine(pasta, GuiasRestauracao.Nome));
         if (suspeitas.Count > 0)
         {
-            await IsolarAsync(origem, suspeitas, resumo, token);
+            await IsolarAsync(origem, suspeitas, token);
             return;
         }
         if (_mudou)
         {
             _historico.Publicar(Path.Combine(_temporaria!, "Dados"));
-            resumo.RegistrarVersao();
+            Resultado = new(SituacaoSave.Preservado,
+                $"{_arquivos.Count} arquivo(s), {_recebidos.Count} recebido(s) e {_arquivos.Count - _recebidos.Count} reutilizado(s).",
+                Path.GetFileName(Atual));
+        }
+        else
+        {
+            Resultado = new(SituacaoSave.Inalterado, _recebidos.Count == 0
+                ? $"{_arquivos.Count} arquivo(s) conferido(s)."
+                : $"Conteúdo idêntico após reler {_recebidos.Count} arquivo(s). Sem nova versão.");
         }
 
         // Registra o hash dos bytes recebidos, sem reler o arquivo após a publicação.
@@ -116,15 +159,20 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         _historico.AplicarLimite();
     }
 
-    private async Task ConferirListagensAsync(ClienteWebMan cliente, Uri raiz, CancellationToken token)
+    private async Task ConferirListagensAsync(ClienteWebMan cliente, Uri raiz, string momento, CancellationToken token)
     {
         foreach (var (url, itens) in _listagens)
         {
             var html = await cliente.LerPastaAsync(url, token);
-            var depois = WebManParser.Listar(html, url, raiz);
+            var depois = WebManParser.Listar(html, url, raiz).ToList();
             if (!ConferenciaBackup.MesmaListagem(itens, depois))
-                throw new InvalidDataException($"O jogo ainda está gravando em {url.AbsolutePath}. " +
-                    "Aguardando a próxima verificação.");
+            {
+                ConferenciaBackup.RegistrarDiferencas(itens, depois, $"Save | {momento}");
+                var subpasta = url == raiz ? "" : $" Subpasta {url.AbsolutePath}.";
+                throw new InvalidDataException($"O jogo ainda está gravando. A pasta mudou {momento}.{subpasta} " +
+                    "Nova tentativa no próximo ciclo.");
+            }
+            Console.WriteLine($"[Save] [ESTÁVEL] {url.AbsolutePath} | {momento}");
         }
     }
 
@@ -154,14 +202,15 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         }
     }
 
-    private async Task IsolarAsync(string origem, List<string> motivos, ResumoBackup resumo, CancellationToken token)
+    private async Task IsolarAsync(string origem, List<string> motivos, CancellationToken token)
     {
         var quarentena = _historico.AbrirQuarentena(limiteQuarentena);
         // Sem datas confiáveis, a leitura é necessária. Não rotacione duas vezes os mesmos bytes.
         if (quarentena.TemCopia && await MesmoSaveAsync(origem, quarentena.Atual, token))
         {
             await RegistrarQuarentenaAsync(origem, quarentena.Atual, token);
-            resumo.RegistrarQuarentena(quarentena.Atual, nova: false);
+            Resultado = new(SituacaoSave.JaIsolado, "Conteúdo já isolado. " + string.Join(" ", motivos),
+                Path.GetRelativePath(pasta, quarentena.Atual));
             return;
         }
         await RegistrarQuarentenaAsync(origem, _temporaria!, token);
@@ -181,7 +230,8 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         token.ThrowIfCancellationRequested();
         quarentena.Publicar(_temporaria!);
         _temporaria = null;
-        resumo.RegistrarQuarentena(quarentena.Atual, nova: true);
+        Resultado = new(SituacaoSave.Quarentena, string.Join(" ", motivos) + " Histórico preservado.",
+            Path.GetRelativePath(pasta, quarentena.Atual));
         quarentena.AplicarLimite();
     }
 

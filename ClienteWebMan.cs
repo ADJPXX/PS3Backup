@@ -4,8 +4,8 @@ using System.Net.Sockets;
 
 namespace PS3Backup;
 
-internal sealed class ConexaoInterrompidaException(Exception causa)
-    : Exception("O webMAN parou de responder. Backup interrompido para preservar o console e as cópias concluídas.", causa);
+internal sealed class ConexaoInterrompidaException(Uri url, Exception causa)
+    : Exception($"O webMAN parou de responder em {url.AbsolutePath}. Backup interrompido. {causa.Message}", causa);
 
 internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int intervaloListagemMs = 1500)
 {
@@ -30,6 +30,15 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     }
 
     public void IniciarIncremental() => _ritmo.IniciarIncremental();
+
+    public void FalhaDeListagem()
+    {
+        // Uma tabela inválida só é detectada depois de concluir a resposta HTTP.
+        if (_maisLenta >= TimeSpan.FromMilliseconds(500))
+            _ritmo.Recuar();
+        else
+            _ritmo.DesativarAceleracao();
+    }
 
     public Task AguardarGravacaoAsync(CancellationToken token)
     {
@@ -90,6 +99,8 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
 
         int tentativas = descoberta ? 1 : 2;
         bool listagem = url.AbsolutePath.EndsWith('/');
+        if (_ritmo.ConfirmandoConexao && (descoberta || !listagem))
+            _ritmo.Recuar();
         // O webMAN pode esgotar conexões mesmo com pedidos sequenciais de arquivos pequenos.
         if (!descoberta && _respondeu)
         {
@@ -130,7 +141,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                     if (duracao > _maisLenta)
                         _maisLenta = duracao;
                     if (!descoberta)
-                        _ritmo.RegistrarResposta(duracao);
+                        RegistrarRitmo(url, duracao, tentativa);
                     if (_detalhar)
                         Console.WriteLine($"[Listagem {Listagens}] Resposta {duracao:c} | Pausa {_ritmo.EsperaRestante(TimeSpan.Zero):c}");
                 }
@@ -154,7 +165,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                 if (tentativa == tentativas)
                 {
                     if ((queda || sobrecarga) && ++_falhasConsecutivas >= 2)
-                        throw new ConexaoInterrompidaException(ex);
+                        throw new ConexaoInterrompidaException(url, ex);
                     if (ex is OperationCanceledException)
                         throw new TimeoutException(motivo, ex);
                     throw;
@@ -178,6 +189,26 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
             {
                 _fimUltimaResposta = Stopwatch.GetTimestamp();
             }
+        }
+    }
+
+    private void RegistrarRitmo(Uri url, TimeSpan duracao, int tentativa)
+    {
+        // O finally de cada tentativa, inclusive falhas, marca o fim da resposta.
+        bool primeira = _fimUltimaResposta == 0 && tentativa == 1;
+        bool confirmando = _ritmo.ConfirmandoConexao;
+        _ritmo.RegistrarResposta(duracao, primeira);
+        var pausa = _ritmo.EsperaRestante(TimeSpan.Zero);
+        if (duracao >= TimeSpan.FromMilliseconds(500))
+            Console.WriteLine($"[HTTP] [LENTIDÃO] {url.AbsolutePath} | {duracao.TotalMilliseconds:F0} ms. " +
+                              $"Pausa prevista entre listagens de {pausa.TotalSeconds:0.###} s.");
+        if (confirmando || _ritmo.ConfirmandoConexao)
+        {
+            var situacao = _ritmo.ConfirmandoConexao ?
+                $"Confirmando estabilidade após a conexão inicial. Leituras restantes: {_ritmo.ConfirmacoesRestantes}." :
+                pausa >= TimeSpan.FromSeconds(3) ? "Lentidão recorrente. Mantendo a pausa de segurança." :
+                "Conexão estável. Retomando gradualmente.";
+            Console.WriteLine($"[HTTP] {url.AbsolutePath} | {duracao.TotalMilliseconds:F0} ms | {situacao}");
         }
     }
 
