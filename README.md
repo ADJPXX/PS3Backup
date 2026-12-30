@@ -55,7 +55,7 @@ O programa usa quatro verificações antes de atualizar o histórico.
 
 1. **Estrutura.** Confere o [cabeçalho e as tabelas do PARAM.SFO](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Loader/PSF.cpp), o tamanho e o cabeçalho do `PARAM.PFD` quando presente, a leitura de `ICON0.PNG` segundo o [formato PNG](https://www.w3.org/TR/png-3/) e padrões anormais de bytes zerados nos dados.
 2. **Histórico.** Compara os componentes com até três versões locais. Uma queda de pelo menos 75% em um arquivo de dados cuja referência tenha pelo menos 1 KiB gera um alerta. A referência é o tamanho anterior ou a mediana quando há três amostras.
-3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Se os bytes mudaram, confere de novo depois. Reúne a cópia completa em uma pasta temporária e confere novamente o conteúdo dos componentes reutilizados do disco. Sem mudanças, mantém a consulta incremental habitual. Os pedidos ao console são sequenciais.
+3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Repete a conferência após o download, inclusive quando os bytes recebidos coincidem com os da versão anterior. Reúne a cópia completa em uma pasta temporária e confere novamente o conteúdo dos componentes reutilizados do disco. Os pedidos ao console são sequenciais.
 4. **Destino.** Publica uma versão aprovada antes de remover a mais antiga. Se só a data mudou, mantém o histórico. Um download incompleto, um componente desaparecido, um arquivo que ficou vazio, uma listagem instável ou um `PARAM.SFO` inválido impedem a atualização. O programa registra a falha e tenta de novo no próximo ciclo.
 
 Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\<save>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. A bandeja avisa quando há uma nova quarentena ou rejeição. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
@@ -108,9 +108,17 @@ O modo incremental é automático. Na primeira execução sem índice, o aplicat
 
 Nas execuções seguintes, o aplicativo consulta as listagens do PS3 e compara a data e o tamanho em bytes de cada arquivo com o índice. Antes de pular um download, verifica também o SHA-256 da cópia local. Recupera arquivos ausentes ou danificados e baixa arquivos novos, alterados ou sem metadados confiáveis. O resumo contabiliza os bytes dos arquivos baixados, sem incluir as listagens HTML.
 
-O webMAN pode mostrar datas apenas até o minuto. Se a cópia começou no mesmo minuto que o console exibe, o aplicativo volta a ler esse arquivo na próxima execução. Essa proteção considera o horário local do computador e o horário UTC. Relógios dessincronizados ou mudanças que preservem a data e o tamanho podem impedir a detecção. Para forçar uma nova cópia de um arquivo específico, mova sua cópia local para fora do destino e execute o aplicativo novamente.
+O webMAN pode mostrar datas apenas até o minuto. Se o horário exibido coincidir com o minuto da cópia no PC, em horário local ou UTC, o programa pode reler o arquivo na conferência final. Assim ele consegue distinguir duas gravações de tamanho igual nesse intervalo. Se o conteúdo do save continuar igual, o histórico mantém uma única versão.
 
 O backup mantém os arquivos locais que deixaram de existir no console. Se houver falhas, execute novamente para retomar a partir das cópias concluídas. A substituição de um arquivo só ocorre após o download completo. Se dois itens da mesma listagem gerarem o mesmo nome no Windows, o programa registra o conflito e preserva os arquivos locais. O programa também recusa um `wm_config.bin` vazio.
+
+## Mudanças durante o backup
+
+Ao fim de cada ciclo, o programa faz uma rodada adicional de conferência das listagens. No ciclo completo, confere as rotas configuradas do webMAN, os troféus e por último os saves de cada perfil. No ciclo de saves, confere apenas os saves. Se a pasta `savedata` ainda não existia no console, procura por ela mais uma vez.
+
+O programa compara nomes, tamanhos e datas, inclusive nas subpastas. Saves novos ou alterados passam pela validação habitual ainda no mesmo ciclo. Se a listagem do save mudar durante a transferência, a tentativa é descartada e o histórico anterior fica intacto. O programa tenta de novo no próximo ciclo. Consulte as entradas `[Conferência]` em `PS3Backup.log`.
+
+A conferência mantém os intervalos entre requisições e pode dobrar o número de listagens em um ciclo sem mudanças. Os arquivos com metadados confiáveis e inalterados continuam sem download. Cada pasta tem um instante de leitura diferente. Alterações posteriores à última leitura ficam para o próximo ciclo. Relógios dessincronizados, metadados ausentes ou mudanças que preservem tamanho e data podem impedir a detecção.
 
 ## Ritmo das consultas
 

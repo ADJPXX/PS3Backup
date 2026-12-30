@@ -39,19 +39,31 @@ public sealed class ValidacaoSaveTests : IDisposable
     }
 
     [Fact]
+    public async Task TambemConfereDepoisDeReceberBytesIdenticosComNovaData()
+    {
+        await ExecutarAsync(1);
+        var indice = File.ReadAllBytes(Indice);
+        var resumo = await ExecutarAsync(2, mudarNaConsulta: 3);
+        Assert.Equal(1, resumo.Rejeitadas);
+        Assert.Equal(indice, File.ReadAllBytes(Indice));
+        Assert.Single(Historico.Versoes);
+        Assert.Equal([Raiz, Jogo, Jogo, Jogo + "dados", Jogo, Raiz], _pedidos);
+    }
+
+    [Fact]
     public async Task EstabilidadeAntesEDepoisSoParaMudancas()
     {
         Assert.Equal(1, (await ExecutarAsync(1)).VersoesSalvas);
-        Assert.Equal([Raiz, Jogo, Jogo, Jogo + "PARAM.SFO", Jogo + "dados", Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Jogo, Jogo + "PARAM.SFO", Jogo + "dados", Jogo, Raiz, Jogo], _pedidos);
         var antes = File.ReadAllBytes(Indice);
         Assert.Equal(2, (await ExecutarAsync(1)).Inalterados);
-        Assert.Equal([Raiz, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Raiz, Jogo], _pedidos);
 
         _dados["dados"][0] = 2;
         Assert.Equal(1, (await ExecutarAsync(2, mudarNaConsulta: 2)).Rejeitadas);
-        Assert.Equal([Raiz, Jogo, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Jogo, Raiz], _pedidos);
         Assert.Equal(1, (await ExecutarAsync(2, mudarNaConsulta: 3)).Rejeitadas);
-        Assert.Equal([Raiz, Jogo, Jogo, Jogo + "dados", Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Jogo, Jogo + "dados", Jogo, Raiz], _pedidos);
         Assert.Equal(antes, File.ReadAllBytes(Indice));
         Assert.Single(Historico.Versoes);
         Assert.False(Quarentena.TemCopia);
@@ -87,7 +99,7 @@ public sealed class ValidacaoSaveTests : IDisposable
         _dados["dados"] = [];
         var rejeitada = await ExecutarAsync(2);
         Assert.Equal(1, rejeitada.Rejeitadas);
-        Assert.Equal([Raiz, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Raiz], _pedidos);
         Assert.Equal(anterior, Historico.Atual);
         Assert.False(Quarentena.TemCopia);
     }
@@ -107,10 +119,10 @@ public sealed class ValidacaoSaveTests : IDisposable
     {
         _dados.Remove("PARAM.SFO");
         Assert.Equal(1, (await ExecutarAsync(1)).Rejeitadas);
-        Assert.Equal([Raiz, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Raiz], _pedidos);
         _dados["PARAM.SFO"] = [0, 1, 2];
         Assert.Equal(1, (await ExecutarAsync(2)).Rejeitadas);
-        Assert.Equal([Raiz, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Raiz], _pedidos);
         _dados["PARAM.SFO"] = new byte[128];
         Assert.Equal(1, (await ExecutarAsync(3)).Rejeitadas);
         Assert.Contains(Jogo + "PARAM.SFO", _pedidos);
@@ -135,7 +147,7 @@ public sealed class ValidacaoSaveTests : IDisposable
         Assert.False(File.Exists(Indice));
         var repetida = await ExecutarAsync(1);
         Assert.Equal((1, 0, 0), (repetida.EmQuarentena, repetida.NovasQuarentenas, repetida.Arquivos));
-        Assert.Equal([Raiz, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Raiz, Jogo], _pedidos);
 
         _dados["PARAM.PFD"] = SaveSimulado.Pfd();
         _dados.Remove("ICON0.PNG");
@@ -201,7 +213,7 @@ public sealed class ValidacaoSaveTests : IDisposable
         Assert.Equal(0, conferida.NovasQuarentenas);
         Assert.Equal(anterior, Assert.Single(Quarentena.Versoes));
         Assert.Equal(0, (await ExecutarAsync(2)).Arquivos);
-        Assert.Equal([Raiz, Jogo], _pedidos);
+        Assert.Equal([Raiz, Jogo, Raiz, Jogo], _pedidos);
     }
 
     [Fact]

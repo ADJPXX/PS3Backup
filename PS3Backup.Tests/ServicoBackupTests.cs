@@ -12,7 +12,7 @@ public sealed class ServicoBackupTests : IDisposable
     private readonly List<string> _pedidos = [];
 
     [Fact]
-    public async Task PercorrePastasEmSequenciaSemRepetirDiretoriosNemExecutarComandos()
+    public async Task PercorrePastasEmSequenciaSemLoopsNemExecutarComandos()
     {
         var resumo = await ExecutarAsync(rota => rota switch
         {
@@ -44,7 +44,8 @@ public sealed class ServicoBackupTests : IDisposable
         Assert.Equal([Save, Save + "Jogo/", Save + "Jogo/Dados/",
             Save + "Jogo/", Save + "Jogo/Dados/", Save + "Jogo/PARAM.SFO", Save + "Jogo/Dados/PARAM.SFO",
             Save + "Jogo/", Save + "Jogo/Dados/",
-            Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", "/dev_hdd0/tmp/", WebMan], _pedidos);
+            Trophy, Trophy + "NPWR/", Trophy + "NPWR/TROPUSR.DAT", "/dev_hdd0/tmp/", WebMan,
+            "/dev_hdd0/tmp/", Trophy, Trophy + "NPWR/", Save, Save + "Jogo/", Save + "Jogo/Dados/"], _pedidos);
         Assert.Equal(["Save", "Trophy", "WebMan"], _pasta.GetDirectories().Select(d => d.Name).Order());
         var versao = Assert.Single(Directory.GetDirectories(Path.Combine(_pasta.FullName, "Save", "ABC", "Jogo")));
         Assert.Equal("save", File.ReadAllText(Path.Combine(versao, "Dados", "PARAM.SFO")));

@@ -5,13 +5,23 @@ using System.Text.Json;
 namespace PS3Backup;
 
 internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, ResumoBackup resumo,
-    IEnumerable<IPAddress>? candidatos = null)
+    IEnumerable<IPAddress>? candidatos = null, TimeProvider? relogio = null)
 {
+    private readonly TimeProvider _relogio = relogio ?? TimeProvider.System;
     private readonly HashSet<string> _pastasVisitadas = new(StringComparer.Ordinal);
     private readonly IndiceBackup _indice = new(config.PastaRaiz);
+    private readonly ConferenciaBackup _conferencia = new();
+    private readonly List<(string Categoria, Uri Raiz, string Local)> _perfis = [];
+    private readonly List<(Uri Pasta, Dictionary<Uri, ItemWebMan?> Arquivos)> _configuracoes = [];
+    private bool _conferindo;
 
     public async Task ExecutarAsync(CancellationToken cancelamento, bool somenteSaves = false)
     {
+        _conferindo = false;
+        _pastasVisitadas.Clear();
+        _perfis.Clear();
+        _configuracoes.Clear();
+        _conferencia.Limpar();
         if (_indice.TemRegistros)
             cliente.IniciarIncremental();
 
@@ -53,6 +63,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         try
         {
             await ExecutarCategoriasAsync(conexao, cancelamento, somenteSaves);
+            await ConferirAlteracoesAsync(endereco, cancelamento);
         }
         catch (ConexaoInterrompidaException ex)
         {
@@ -98,6 +109,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 if (config.Perfis.Length > 1)
                     local = Path.Combine(local, perfil);
 
+                _perfis.Add((categoria, raiz, local));
                 // Aproveita a listagem já recebida durante a verificação do console.
                 await BaixarPastaAsync(categoria, raiz, raiz, local, cancelamento,
                     raiz == conexao.Pasta ? conexao.Itens : null,
@@ -112,8 +124,8 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         foreach (var grupo in configurados.GroupBy(url => new Uri(url, ".")))
         {
             Console.WriteLine($"[WebMan] Verificando configurações em {grupo.Key.AbsolutePath}");
-            // Consulta a pasta uma vez, mas só permite baixar as rotas configuradas.
-            List<ItemWebMan> listagem = [];
+            // Uma consulta por pasta em cada passagem, limitada às rotas configuradas.
+            List<ItemWebMan>? listagem = null;
             try
             {
                 var html = await cliente.LerPastaAsync(grupo.Key, cancelamento);
@@ -124,15 +136,97 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 Console.WriteLine($"[AVISO] [WebMan] Sem listagem de {grupo.Key.AbsolutePath}. " +
                                   $"Os arquivos configurados serão baixados diretamente. {ex.Message}");
             }
-            foreach (var url in grupo)
-                arquivos.Add(listagem.FirstOrDefault(item => !item.Pasta && item.Url == url)
-                    ?? new ItemWebMan(url, WebManParser.NomeLocal(url), false));
+            var selecionados = grupo.ToDictionary(url => url,
+                url => listagem?.FirstOrDefault(item => !item.Pasta && item.Url == url));
+            foreach (var (url, item) in selecionados)
+                arquivos.Add(item ?? new ItemWebMan(url, WebManParser.NomeLocal(url), false));
+            if (listagem != null)
+                _configuracoes.Add((grupo.Key, selecionados));
         }
 
         var pastaWebMan = Path.Combine(config.PastaRaiz, "WebMan");
         await BaixarItensAsync("WebMan", new Uri(endereco, "/dev_hdd0/"), pastaWebMan, arquivos, cancelamento);
         if (!arquivos.Any(item => item.Nome.Equals(GuiasRestauracao.Nome, StringComparison.OrdinalIgnoreCase)))
             GravarGuia(pastaWebMan, () => GuiasRestauracao.WebMan(endereco, config.ArquivosWebMan));
+    }
+
+    private async Task ConferirAlteracoesAsync(Uri endereco, CancellationToken token)
+    {
+        // Uma única rodada. Se o jogo continuar gravando, a validação do save
+        // preserva o histórico e deixa nova tentativa para o próximo ciclo.
+        token.ThrowIfCancellationRequested();
+        _conferindo = true;
+        _pastasVisitadas.Clear();
+        Console.WriteLine("[Conferência] Procurando alterações ocorridas durante o backup...");
+        foreach (var (pasta, arquivos) in _configuracoes)
+        {
+            var atuais = await LerListagemAsync("WebMan", pasta, pasta, token);
+            if (atuais == null)
+                continue;
+            // Mesmo na segunda leitura, só considerar os arquivos configurados.
+            var alterados = new List<ItemWebMan>();
+            foreach (var (url, anterior) in arquivos)
+            {
+                var item = atuais.FirstOrDefault(i => !i.Pasta && i.Url == url);
+                if (item != null && (item != anterior || _indice.PrecisaReler(item)))
+                    alterados.Add(item);
+                else if (item == null && anterior != null)
+                    Console.WriteLine($"[WebMan] {url.AbsolutePath} saiu da listagem. Cópia local preservada.");
+            }
+            if (alterados.Count > 0)
+                await BaixarItensAsync("WebMan", new Uri(endereco, "/dev_hdd0/"),
+                    Path.Combine(config.PastaRaiz, "WebMan"), alterados, token);
+        }
+
+        // Deixa os saves por último para incluir gravações feitas nas outras categorias.
+        foreach (var (categoria, raiz, local) in _perfis.OrderBy(p => p.Categoria == "Save"))
+        {
+            token.ThrowIfCancellationRequested();
+            var alterados = await _conferencia.SelecionarAsync(raiz, _indice,
+                (escopo, url) => LerListagemAsync(categoria, escopo, url, token), token);
+            if (alterados.Count == 0)
+                continue;
+
+            Console.WriteLine($"[{categoria}] Reavaliando {alterados.Count} item(ns) em {raiz.AbsolutePath}");
+            try
+            {
+                var destino = Path.Combine(config.PastaRaiz, categoria);
+                HistoricoSave.ExigirPastaNormal(destino);
+                if (categoria == "Trophy")
+                    OrganizadorTrofeus.ConferirPerfil(destino, config.Perfis, _indice);
+            }
+            catch (Exception ex) when (FalhaDeItem(ex))
+            {
+                resumo.RegistrarFalha(categoria, ex.Message);
+                continue;
+            }
+            var perfil = raiz.Segments[^2].TrimEnd('/');
+            await BaixarPastaAsync(categoria, raiz, raiz, local, token, alterados,
+                trofeus: categoria == "Trophy" ? new OrganizadorTrofeus(local, perfil) : null);
+        }
+    }
+
+    private async Task<List<ItemWebMan>?> LerListagemAsync(string categoria, Uri raiz, Uri url,
+        CancellationToken cancelamento, bool primeiraRaizSaves = false)
+    {
+        try
+        {
+            var html = await cliente.LerPastaAsync(url, cancelamento);
+            return WebManParser.Listar(html, url, raiz).ToList();
+        }
+        catch (HttpRequestException ex) when (primeiraRaizSaves && ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // O primeiro save pode criar a própria raiz. Se continuar ausente,
+            // a conferência registra o 404 uma única vez.
+            Console.WriteLine($"[Save] {url.AbsolutePath} ainda não existe. Conferindo novamente no fim do ciclo.");
+            _conferencia.Registrar(raiz, url, []);
+            return null;
+        }
+        catch (Exception ex) when (FalhaDeItem(ex))
+        {
+            RegistrarErro(categoria, url, ex);
+            return null;
+        }
     }
 
     private async Task BaixarPastaAsync(string categoria, Uri raiz, Uri url, string local,
@@ -143,20 +237,15 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             return;
 
         Console.WriteLine($"[{categoria}] Pasta {url.AbsolutePath}");
+        if (_conferindo)
+            itens ??= _conferencia.Reutilizar(url);
+        itens ??= await LerListagemAsync(categoria, raiz, url, cancelamento,
+            primeiraRaizSaves: !_conferindo && categoria == "Save" && save == null);
         if (itens == null)
-        {
-            try
-            {
-                var html = await cliente.LerPastaAsync(url, cancelamento);
-                itens = WebManParser.Listar(html, url, raiz).ToList();
-            }
-            catch (Exception ex) when (FalhaDeItem(ex))
-            {
-                RegistrarErro(categoria, url, ex);
-                return;
-            }
-        }
+            return;
 
+        if (!_conferindo)
+            _conferencia.Registrar(raiz, url, itens);
         save?.RegistrarListagem(url, local, itens);
         await BaixarItensAsync(categoria, raiz, local, itens, cancelamento, save, trofeus);
     }
@@ -184,6 +273,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         catch (Exception ex) when (FalhaDeItem(ex))
         {
             resumo.RegistrarFalha(categoria, $"{pasta} | {ex.Message}");
+            _conferencia.Ignorar(raiz);
             return;
         }
 
@@ -205,6 +295,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 continue;
             }
 
+            var falhas = resumo.Falhas;
             try
             {
                 if (item.Pasta)
@@ -213,8 +304,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     {
                         var perfil = raiz.Segments[^2].TrimEnd('/');
                         caminho = organizador.Localizar(item.Nome);
-                        using var jogo = new AtualizacaoSave(caminho, perfil, config.LimiteQuarentena);
-                        var falhas = resumo.Falhas;
+                        using var jogo = new AtualizacaoSave(caminho, perfil, config.LimiteQuarentena, _relogio);
                         await BaixarPastaAsync(categoria, item.Url, item.Url, jogo.Atual, cancelamento, save: jogo);
                         if (resumo.Falhas == falhas)
                         {
@@ -256,7 +346,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     throw new InvalidDataException($"Link local inesperado em {caminho}.");
                 if (save is not { TemCopia: false } && await _indice.EstaAtualizadoAsync(item, caminho, cancelamento))
                 {
-                    resumo.RegistrarInalterado();
+                    resumo.RegistrarInalterado(item.Url);
                     continue;
                 }
                 if (save != null)
@@ -265,14 +355,19 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                     continue;
                 }
                 Console.WriteLine($"[{categoria}] Baixando {caminho}");
-                var inicioCopia = DateTime.UtcNow;
+                var inicioCopia = _relogio.GetUtcNow().UtcDateTime;
                 var bytes = await cliente.BaixarArquivoAsync(item, caminho, cancelamento);
-                resumo.RegistrarDownload(bytes);
+                resumo.RegistrarDownload(item.Url, bytes);
                 await _indice.RegistrarAsync(item, caminho, inicioCopia, cancelamento);
             }
             catch (Exception ex) when (FalhaDeItem(ex))
             {
                 RegistrarErro(categoria, item.Url, ex);
+            }
+            finally
+            {
+                if (!_conferindo && item.Pasta && resumo.Falhas > falhas)
+                    _conferencia.Ignorar(item.Url);
             }
         }
     }

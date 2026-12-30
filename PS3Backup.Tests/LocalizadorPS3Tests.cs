@@ -68,7 +68,8 @@ public sealed class LocalizadorPS3Tests : IDisposable
         Assert.Equal(0, resumo.Falhas);
         Assert.Equal(original, File.ReadAllBytes(Arquivo));
         Assert.All(_pedidos, url => Assert.Equal(Antigo, url.Host));
-        Assert.Equal([Save, Save + "a.bin", Trophy, "/dev_hdd0/tmp/", WebMan], _pedidos.Select(u => u.AbsolutePath));
+        Assert.Equal([Save, Save + "a.bin", Trophy, "/dev_hdd0/tmp/", WebMan, "/dev_hdd0/tmp/", Trophy, Save],
+            _pedidos.Select(u => u.AbsolutePath));
     }
 
     [Theory]
@@ -88,9 +89,11 @@ public sealed class LocalizadorPS3Tests : IDisposable
 
         Assert.Equal(0, resumo.Falhas);
         Assert.Equal(2, resumo.Arquivos);
-        Assert.Equal([Antigo, Antigo, "192.168.18.107", Novo, Novo, Novo, Novo, Novo], _pedidos.Select(u => u.Host));
+        Assert.Equal([Antigo, Antigo, "192.168.18.107"], _pedidos.Take(3).Select(u => u.Host));
+        Assert.All(_pedidos.Skip(3), pedido => Assert.Equal(Novo, pedido.Host));
         Assert.All(_pedidos, u => Assert.Equal(("http", 8080), (u.Scheme, u.Port)));
-        Assert.Equal([Save, Save + "a.bin", Trophy, "/dev_hdd0/tmp/", WebMan], _pedidos.Where(u => u.Host == Novo).Select(u => u.AbsolutePath));
+        Assert.Equal([Save, Save + "a.bin", Trophy, "/dev_hdd0/tmp/", WebMan, "/dev_hdd0/tmp/", Trophy, Save],
+            _pedidos.Skip(3).Select(u => u.AbsolutePath));
         Assert.True(JsonNode.DeepEquals(esperado, JsonNode.Parse(File.ReadAllText(Arquivo))));
         Assert.Empty(_pasta.GetFiles("*.tmp"));
         Assert.Equal("save", File.ReadAllText(Path.Combine(_pasta.FullName, "backup/Save/a.bin")));

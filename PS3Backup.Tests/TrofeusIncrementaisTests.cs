@@ -164,8 +164,9 @@ public sealed class TrofeusIncrementaisTests : IDisposable
     private void ConferirPedidos(params string[] downloads)
     {
         var remoto = Remoto(Perfil);
-        string[] esperados = [$"/dev_hdd0/home/{Perfil}/savedata/", remoto, remoto + Id + "/",
-            remoto + "_TROPSYS_/", Tmp, .. downloads];
+        string[] listagens = [$"/dev_hdd0/home/{Perfil}/savedata/", remoto, remoto + Id + "/",
+            remoto + "_TROPSYS_/", Tmp];
+        string[] esperados = [.. listagens, .. listagens, .. downloads];
         Assert.Equal(esperados.Order(), _pedidos.Order());
     }
 

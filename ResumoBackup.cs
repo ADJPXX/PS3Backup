@@ -3,7 +3,9 @@
 internal sealed class ResumoBackup
 {
     public int Arquivos { get; private set; }
-    public int Inalterados { get; private set; }
+    private readonly HashSet<Uri> _inalterados = [];
+    private readonly HashSet<Uri> _baixados = [];
+    public int Inalterados => _inalterados.Count;
     public int VersoesSalvas { get; private set; }
     public int EmQuarentena { get; private set; }
     public int NovasQuarentenas { get; private set; }
@@ -11,7 +13,11 @@ internal sealed class ResumoBackup
     public long Bytes { get; private set; }
     public int Falhas { get; private set; }
 
-    public void RegistrarInalterado() => Inalterados++;
+    public void RegistrarInalterado(Uri url)
+    {
+        if (!_baixados.Contains(url))
+            _inalterados.Add(url);
+    }
 
     public void RegistrarVersao() => VersoesSalvas++;
 
@@ -29,8 +35,11 @@ internal sealed class ResumoBackup
         RegistrarFalha("Save", $"{jogo} | Atualização rejeitada. {motivo} Histórico preservado.");
     }
 
-    public void RegistrarDownload(long bytes)
+    public void RegistrarDownload(Uri url, long bytes)
     {
+        // Um arquivo inicialmente inalterado pode mudar até a conferência final.
+        _inalterados.Remove(url);
+        _baixados.Add(url);
         Arquivos++;
         Bytes += bytes;
     }

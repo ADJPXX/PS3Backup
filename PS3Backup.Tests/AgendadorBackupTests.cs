@@ -153,7 +153,9 @@ public class AgendadorBackupTests
             Assert.Equal(0, resultados[1].Arquivos);
             Assert.Equal(0, resultados[2].Falhas);
             Assert.Equal(1, resultados[2].Arquivos);
-            Assert.Equal(5, servidor.Pedidos);
+            // Duas consultas no ciclo de saves e sete no completo, incluindo
+            // as conferências das três listagens e um único download.
+            Assert.Equal(9, servidor.Pedidos);
             Assert.Equal("wm", File.ReadAllText(Path.Combine(pasta.FullName, "WebMan", "wm_config.bin")));
         }
         finally

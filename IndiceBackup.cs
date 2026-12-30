@@ -72,8 +72,7 @@ internal sealed class IndiceBackup
         // Se o arquivo foi copiado no minuto que o webMAN ainda exibia, uma
         // segunda gravação no mesmo minuto pode ter mantido tamanho e data.
         var inicioCopia = registro.CopiadoEmUtc ?? File.GetLastWriteTimeUtc(caminho);
-        if (modificado.Second == 0 && (MesmoMinuto(inicioCopia, modificado) ||
-            MesmoMinuto(inicioCopia.ToLocalTime(), modificado)))
+        if (MinutoAmbiguo(inicioCopia, modificado))
             return false;
         if (!await ConteudoConfereAsync(item, caminho, token))
             return false;
@@ -85,6 +84,16 @@ internal sealed class IndiceBackup
         }
         return true;
     }
+
+    // A conferência final pode encontrar os mesmos metadados depois de duas
+    // gravações no minuto da cópia. Nessa janela os bytes precisam ser relidos.
+    public bool PrecisaReler(ItemWebMan item) =>
+        item.Modificado is { Second: 0 } remoto &&
+        _itens.TryGetValue(item.Url.AbsolutePath, out var registro) &&
+        registro?.CopiadoEmUtc is DateTime copia && MinutoAmbiguo(copia, remoto);
+
+    private static bool MinutoAmbiguo(DateTime copia, DateTime remoto) =>
+        remoto.Second == 0 && (MesmoMinuto(copia, remoto) || MesmoMinuto(copia.ToLocalTime(), remoto));
 
     private static bool MesmoMinuto(DateTime copia, DateTime remoto) =>
         copia >= remoto && copia - remoto < TimeSpan.FromMinutes(1);

@@ -1,7 +1,7 @@
 ﻿namespace PS3Backup;
 
 // Uma transação por pasta de jogo. Só os arquivos novos ou divergentes vêm do PS3.
-internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQuarentena) : IDisposable
+internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQuarentena, TimeProvider relogio) : IDisposable
 {
     private readonly List<(ItemWebMan Item, string Local)> _pendentes = [];
     private readonly Dictionary<string, (ItemWebMan Item, string Hash, DateTime Inicio)> _recebidos =
@@ -31,7 +31,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         var relativo = Path.GetRelativePath(Atual, local);
         var destino = Path.Combine(_temporaria, "Dados", relativo);
         Directory.CreateDirectory(Path.GetDirectoryName(destino)!);
-        var inicio = DateTime.UtcNow;
+        var inicio = relogio.GetUtcNow().UtcDateTime;
         var bytes = await cliente.BaixarArquivoAsync(item, destino, token);
         var hash = await IndiceBackup.CalcularHashAsync(destino, token);
         var anterior = new FileInfo(local);
@@ -67,11 +67,13 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
             foreach (var (item, local) in _pendentes)
             {
                 Console.WriteLine($"[Save] Baixando {item.Url.AbsolutePath}");
-                resumo.RegistrarDownload(await ReceberAsync(cliente, item, local, token));
+                resumo.RegistrarDownload(item.Url, await ReceberAsync(cliente, item, local, token));
             }
+            // Uma nova gravação também pode começar durante um download
+            // que devolveu os mesmos bytes da versão local.
+            await ConferirListagensAsync(cliente, raiz, token);
             if (_mudou)
             {
-                await ConferirListagensAsync(cliente, raiz, token);
                 var dados = Path.Combine(_temporaria!, "Dados");
                 if (TemCopia)
                     CompletarPasta(Atual, dados, token);
@@ -120,8 +122,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         {
             var html = await cliente.LerPastaAsync(url, token);
             var depois = WebManParser.Listar(html, url, raiz);
-            if (!itens.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)
-                .SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)))
+            if (!ConferenciaBackup.MesmaListagem(itens, depois))
                 throw new InvalidDataException($"O jogo ainda está gravando em {url.AbsolutePath}. " +
                     "Aguardando a próxima verificação.");
         }

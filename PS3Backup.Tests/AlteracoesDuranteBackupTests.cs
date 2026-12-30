@@ -1,0 +1,279 @@
+﻿using System.Net;
+using Xunit;
+
+namespace PS3Backup.Tests;
+
+public sealed class AlteracoesDuranteBackupTests : IDisposable
+{
+    private const string Perfil = "00000006";
+    private const string Save = "/dev_hdd0/home/" + Perfil + "/savedata/";
+    private const string Trophy = "/dev_hdd0/home/" + Perfil + "/trophy/";
+    private const string Tmp = "/dev_hdd0/tmp/";
+    private const string Config = Tmp + "wm_config.bin";
+    private const string Jogo = Save + "JOGO/";
+    private const string Novo = Save + "NOVO/";
+    private readonly DirectoryInfo _raiz = Directory.CreateTempSubdirectory("PS3BackupMudancas-");
+    private readonly List<string> _pedidos = [];
+    private string Local(string caminho) => Path.Combine(_raiz.FullName, caminho);
+    private HistoricoSave Historico(string id) => new(Local("Save/ABC/" + id), Perfil);
+
+    [Fact]
+    public async Task PrimeiroSaveCriaPastaAntesAusenteNoConsole()
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save when !_pedidos.Contains(Config) => throw new HttpRequestException("Ausente", null, HttpStatusCode.NotFound),
+            Save => Lista(Pasta("NOVO")),
+            Novo => Lista(Sfo + Arquivo("dados")),
+            Novo + "dados" => new StringContent("novo"),
+            _ => null
+        });
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(1, resumo.VersoesSalvas);
+        Assert.Equal("novo", File.ReadAllText(Path.Combine(Historico("NOVO").Atual, "dados")));
+    }
+
+    [Theory]
+    [InlineData("novo", 2)]
+    [InlineData("bom!", 1)]
+    public async Task ReleSoArquivoDoMinutoAtualSemDuplicarVersaoIgual(string final, int versoes)
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(Pasta("JOGO")),
+            Jogo => Lista(Sfo + Arquivo("dados", minuto: 2)),
+            Jogo + "dados" => new StringContent(_pedidos.Count(r => r == rota) == 1 ? "bom!" : final),
+            _ => null
+        }, somenteSaves: true, relogio: new Relogio());
+
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(versoes, resumo.VersoesSalvas);
+        Assert.Equal(final, File.ReadAllText(Path.Combine(Historico("JOGO").Atual, "dados")));
+        Assert.Equal(2, _pedidos.Count(r => r == Jogo + "dados"));
+        Assert.Single(_pedidos, r => r == Jogo + "PARAM.SFO");
+    }
+
+    [Fact]
+    public async Task NaoDuplicaDownloadsQuandoSoMudaAOrdemDaListagem()
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(Pasta("JOGO")),
+            Jogo => Lista(_pedidos.Contains(Config) ? Arquivo("dados") + Sfo : Sfo + Arquivo("dados")),
+            Jogo + "dados" => new StringContent("bom!"),
+            _ => null
+        });
+
+        Assert.Equal((1, 3, 0, 0), (resumo.VersoesSalvas, resumo.Arquivos, resumo.Inalterados, resumo.Falhas));
+        Assert.Equal(4, _pedidos.Count(r => r == Jogo));
+        Assert.Single(_pedidos, r => r == Jogo + "dados");
+    }
+
+    [Fact]
+    public async Task FalhaNaReleituraDeUmJogoPreservaHistoricoEPermiteNovoSave()
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(Pasta("JOGO") + (_pedidos.Contains(Config) ? Pasta("NOVO") : "")),
+            Jogo when _pedidos.Contains(Config) => new StringContent("<html>erro</html>"),
+            Jogo or Novo => Lista(Sfo + Arquivo("dados")),
+            Jogo + "dados" => new StringContent("bom!"),
+            Novo + "dados" => new StringContent("novo"),
+            _ => null
+        });
+        Assert.Equal((2, 1), (resumo.VersoesSalvas, resumo.Falhas));
+        Assert.Single(Historico("JOGO").Versoes);
+        Assert.Single(Historico("NOVO").Versoes);
+    }
+
+    [Fact]
+    public async Task IncluiSaveCriadoDuranteCopiaDoWebManMesmoComRaizInicialVazia()
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(_pedidos.Contains(Config) ? Pasta("NOVO") : ""),
+            Novo => Lista(Sfo + Arquivo("dados")),
+            Novo + "dados" => new StringContent("novo"),
+            _ => null
+        });
+
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(1, resumo.VersoesSalvas);
+        Assert.Equal("novo", File.ReadAllText(Path.Combine(Historico("NOVO").Atual, "dados")));
+        Assert.True(File.Exists(Local("Save/ABC/NOVO/COMO RESTAURAR.txt")));
+        Assert.Equal(2, _pedidos.Count(r => r == Save));
+        Assert.Equal(3, _pedidos.Count(r => r == Novo));
+        Assert.Single(_pedidos, r => r == Novo + "dados");
+    }
+
+    [Fact]
+    public async Task DetectaSubpastaAlteradaDepoisDaPrimeiraCopiaSemMudarDataDaPasta()
+    {
+        const string sub = Jogo + "sub/";
+        HttpContent? Responder(string rota)
+        {
+            var mudou = _pedidos.Contains(Trophy);
+            return rota switch
+            {
+                Save => Lista(Pasta("JOGO")),
+                Jogo => Lista(Sfo + Pasta("sub")),
+                sub => Lista(Arquivo("dados", mudou ? 2 : 1)),
+                sub + "dados" => new StringContent(mudou ? "novo" : "bom!"),
+                _ => null
+            };
+        }
+        var resumo = await ExecutarAsync(Responder);
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(2, resumo.VersoesSalvas);
+        Assert.Equal(["bom!", "novo"], Historico("JOGO").Versoes.Select(p => File.ReadAllText(Path.Combine(p, "sub/dados"))));
+        Assert.Single(_pedidos, r => r == Jogo + "PARAM.SFO");
+        Assert.Equal(2, _pedidos.Count(r => r == sub + "dados"));
+        Assert.Equal(0, resumo.Inalterados);
+    }
+
+    [Fact]
+    public async Task ReconfereSaveInalteradoNoCicloParcialESomenteBaixaDiferencas()
+    {
+        var alterar = false;
+        HttpContent? Responder(string rota)
+        {
+            var mudou = alterar && _pedidos.Count(r => r == Jogo) > 1;
+            return rota switch
+            {
+                Save => Lista(Pasta("JOGO")),
+                Jogo => Lista(Sfo + Arquivo("dados", mudou ? 2 : 1)),
+                Jogo + "dados" => new StringContent(mudou ? "novo" : "bom!"),
+                _ => null
+            };
+        }
+
+        await ExecutarAsync(Responder, somenteSaves: true);
+        alterar = true;
+        var resumo = await ExecutarAsync(Responder, somenteSaves: true);
+        Assert.Equal((1, 1, 1, 0), (resumo.VersoesSalvas, resumo.Arquivos, resumo.Inalterados, resumo.Falhas));
+        Assert.Equal("novo", File.ReadAllText(Path.Combine(Historico("JOGO").Atual, "dados")));
+        Assert.Equal([Save, Jogo, Save, Jogo, Jogo, Jogo + "dados", Jogo], _pedidos);
+    }
+
+    [Fact]
+    public async Task MudancaContinuaNaConferenciaNaoSubstituiVersaoEstavelNemIniciaOutraRodada()
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(Pasta("JOGO")),
+            Jogo => Lista(Sfo + Arquivo("dados", Math.Max(1, _pedidos.Count(r => r == Jogo) - 2))),
+            Jogo + "dados" => new StringContent("bom!"),
+            _ => null
+        });
+        Assert.Equal(1, resumo.Rejeitadas);
+        Assert.Single(Historico("JOGO").Versoes);
+        Assert.Equal(2, _pedidos.Count(r => r == Save));
+        Assert.Single(_pedidos, r => r == Jogo + "dados");
+        Assert.Empty(_raiz.GetDirectories("*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ReconfereTrofeusEConfiguracoesSemCopiarOutrosArquivos()
+    {
+        const string pasta = Trophy + "_TROPSYS_/";
+        var resumo = await ExecutarAsync(rota =>
+        {
+            bool mudou = _pedidos.Contains(Config);
+            return rota switch
+            {
+                Trophy => Lista(Pasta("_TROPSYS_")),
+                pasta => Lista(Arquivo("dados", mudou ? 2 : 1)),
+                pasta + "dados" => new StringContent(mudou ? "novo" : "bom!"),
+                Tmp => Lista(Arquivo("wm_config.bin", mudou ? 2 : 1) + Arquivo("ignorado")),
+                Config => new StringContent(_pedidos.Count(r => r == Config) == 1 ? "bom!" : "novo"),
+                _ => null
+            };
+        });
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal("novo", File.ReadAllText(Local("Trophy/_TROPSYS_/dados")));
+        Assert.Equal("novo", File.ReadAllText(Local("WebMan/wm_config.bin")));
+        Assert.DoesNotContain(Tmp + "ignorado", _pedidos);
+        Assert.Equal(2, _pedidos.Count(r => r == Tmp));
+    }
+
+    [Fact]
+    public async Task RecusaColisaoIntroduzidaDuranteBackup()
+    {
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(Pasta("JOGO") + (_pedidos.Contains(Config) ? Pasta("jogo") : "")),
+            Jogo => Lista(Sfo + Arquivo("dados")),
+            Jogo + "dados" => new StringContent("bom!"),
+            _ => null
+        });
+        Assert.Equal(1, resumo.Falhas);
+        Assert.Single(Historico("JOGO").Versoes);
+        Assert.DoesNotContain(Save + "jogo/", _pedidos);
+    }
+
+    private static string Sfo => Arquivo("PARAM.SFO", tamanho: SaveSimulado.Sfo().Length);
+    private static string Pasta(string nome) => $"<tr><td><a class='d' href='{nome}/'>...</a></td></tr>";
+    private static string Arquivo(string nome, int minuto = 1, int tamanho = 4) =>
+        $"<tr><td><a class='w' href='{nome}'>...</a></td><td>{tamanho} b</td>" +
+        $"<td>30-Aug-2025 10:{minuto:00}</td></tr>";
+    private static HttpContent Lista(string itens) => new StringContent($"<table id='files'>{itens}</table>");
+
+    private sealed class Relogio : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2025, 8, 30, 10, 2, 40, TimeSpan.Zero);
+    }
+
+    private async Task<ResumoBackup> ExecutarAsync(Func<string, HttpContent?> resposta, bool somenteSaves = false,
+        TimeProvider? relogio = null)
+    {
+        _pedidos.Clear();
+        using var http = new HttpClient(new Simulador(rota =>
+        {
+            _pedidos.Add(rota);
+            return resposta(rota) ?? (rota switch
+            {
+                Save or Trophy => Lista(""),
+                Tmp => Lista(Arquivo("wm_config.bin")),
+                Config => new StringContent("conf"),
+                Jogo + "PARAM.SFO" or Novo + "PARAM.SFO" => new ByteArrayContent(SaveSimulado.Sfo()),
+                _ => throw new InvalidOperationException("Pedido inesperado de " + rota)
+            });
+        }));
+        var config = new Configuracao
+        {
+            EnderecoPS3 = new Uri("http://ps3"),
+            PastaRaiz = _raiz.FullName,
+            Perfis = [Perfil],
+            TimeoutSegundos = 10,
+            ArquivosWebMan = [Config]
+        };
+        var resumo = new ResumoBackup();
+        var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(10), intervaloListagemMs: 0);
+        await new ServicoBackup(config, cliente, resumo, [], relogio).ExecutarAsync(default, somenteSaves);
+        return resumo;
+    }
+
+    private sealed class Simulador(Func<string, HttpContent> resposta) : HttpMessageHandler
+    {
+        private int _ativos;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken token)
+        {
+            Assert.Equal(1, Interlocked.Increment(ref _ativos));
+            try
+            {
+                await Task.Yield();
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = resposta(pedido.RequestUri!.AbsolutePath) };
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode.HasValue)
+            {
+                return new HttpResponseMessage(ex.StatusCode.Value);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _ativos);
+            }
+        }
+    }
+
+    public void Dispose() => _raiz.Delete(recursive: true);
+}
