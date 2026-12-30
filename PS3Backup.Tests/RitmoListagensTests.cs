@@ -72,6 +72,71 @@ public class RitmoListagensTests
         Assert.Equal(TimeSpan.Zero, ritmo.EsperaRestante(TimeSpan.FromSeconds(2)));
     }
 
+    [Theory]
+    [InlineData(1, 649)]
+    [InlineData(50, 600)]
+    [InlineData(80, 600)]
+    [InlineData(90, 630)]
+    [InlineData(100, 700)]
+    public void ReduzPausaSomenteComSeisRespostasRapidasSemRajadas(int ms, int pausa)
+    {
+        var ritmo = new RitmoListagens(1500);
+        var duracao = TimeSpan.FromMilliseconds(ms);
+        ritmo.IniciarIncremental();
+        for (int i = 0; i < 5; i++)
+        {
+            ritmo.RegistrarResposta(duracao);
+            Assert.True(ritmo.EsperaRestante(TimeSpan.Zero) >= TimeSpan.FromMilliseconds(700));
+        }
+
+        ritmo.RegistrarResposta(duracao);
+        var espera = ritmo.EsperaRestante(TimeSpan.Zero);
+        Assert.Equal(TimeSpan.FromMilliseconds(pausa), espera);
+        Assert.True(duracao + espera >= TimeSpan.FromMilliseconds(650));
+        Assert.True(espera >= duracao * 7);
+        Assert.Equal(espera - TimeSpan.FromMilliseconds(30), ritmo.EsperaRestante(TimeSpan.FromMilliseconds(30)));
+        Assert.Equal(TimeSpan.Zero, ritmo.EsperaRestante(TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public void RedeRapidaSemIndiceOuComOscilacoesNaoEntraNaEtapaDe650Ms()
+    {
+        var ritmo = new RitmoListagens(1500);
+        var curta = TimeSpan.FromMilliseconds(50);
+        for (int i = 0; i < 12; i++)
+        {
+            ritmo.RegistrarResposta(curta);
+            Assert.Equal(Normal, ritmo.EsperaRestante(TimeSpan.Zero));
+        }
+
+        ritmo.IniciarIncremental();
+        for (int i = 1; i <= 60; i++)
+        {
+            ritmo.RegistrarResposta(i % 6 == 0 ? TimeSpan.FromMilliseconds(101) : curta);
+            Assert.True(ritmo.EsperaRestante(TimeSpan.Zero) >= TimeSpan.FromMilliseconds(700));
+        }
+    }
+
+    [Fact]
+    public void PerdeRitmoMaisRapidoNaPrimeiraOscilacaoEReiniciaContagem()
+    {
+        var ritmo = new RitmoListagens(1500);
+        ritmo.IniciarIncremental();
+        var duracao = TimeSpan.FromMilliseconds(75);
+        for (int i = 0; i < 6; i++)
+            ritmo.RegistrarResposta(duracao);
+        Assert.Equal(TimeSpan.FromMilliseconds(600), ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(101));
+        Assert.Equal(TimeSpan.FromMilliseconds(707), ritmo.EsperaRestante(TimeSpan.Zero));
+        for (int i = 0; i < 5; i++)
+        {
+            ritmo.RegistrarResposta(duracao);
+            Assert.Equal(TimeSpan.FromMilliseconds(700), ritmo.EsperaRestante(TimeSpan.Zero));
+        }
+        ritmo.RegistrarResposta(duracao);
+        Assert.Equal(TimeSpan.FromMilliseconds(600), ritmo.EsperaRestante(TimeSpan.Zero));
+    }
+
     [Fact]
     public void AoOscilarExigeNovaSequenciaAntesDeAcelerarOutraVez()
     {
@@ -131,16 +196,16 @@ public class RitmoListagensTests
     {
         var ritmo = new RitmoListagens(1500);
         ritmo.IniciarIncremental();
-        for (int i = 0; i < 6; i++)
-            ritmo.RegistrarResposta(Rapida);
+        for (int i = 0; i < 10; i++)
+            ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(70));
         switch (evento)
         {
             case "lenta": ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(500)); break;
             case "erro": ritmo.Recuar(); break;
             case "download": ritmo.DesativarAceleracao(); break;
         }
-        for (int i = 0; i < 5; i++)
-            ritmo.RegistrarResposta(Rapida);
+        for (int i = 0; i < 10; i++)
+            ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(70));
         Assert.Equal(TimeSpan.FromMilliseconds(ms), ritmo.EsperaRestante(TimeSpan.Zero));
         ritmo.DesativarAceleracao();
         Assert.Equal(TimeSpan.FromMilliseconds(ms), ritmo.EsperaRestante(TimeSpan.Zero));

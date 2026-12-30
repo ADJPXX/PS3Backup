@@ -71,6 +71,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         }
         finally
         {
+            cliente.RegistrarResumo();
             try
             {
                 _indice.Salvar();
@@ -157,7 +158,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         token.ThrowIfCancellationRequested();
         _conferindo = true;
         _pastasVisitadas.Clear();
-        Console.WriteLine("[Conferência] Procurando alterações ocorridas durante o backup...");
+        Console.WriteLine($"[Conferência] {cliente.Listagens} listagens recebidas. Procurando alterações durante o backup...");
         foreach (var (pasta, arquivos) in _configuracoes)
         {
             var atuais = await LerListagemAsync("WebMan", pasta, pasta, token);

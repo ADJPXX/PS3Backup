@@ -126,7 +126,11 @@ Com um índice existente, o aplicativo continua conferindo todas as subpastas. A
 
 O primeiro descanso dura 1,5 s. Após duas respostas seguidas de até 120 ms cada ou três de até 180 ms cada, o aplicativo pode iniciar uma listagem por segundo. Com três respostas seguidas de até 120 ms cada, o intervalo mínimo entre inícios passa para 750 ms. Nessa etapa, o descanso após cada resposta dura pelo menos 700 ms e pelo menos sete vezes a duração da resposta.
 
-Acima de 120 ms, o aplicativo sai da etapa mais rápida. Acima de 180 ms, volta à pausa de 1,5 s. Uma resposta de 500 ms ou mais ou um erro transitório durante a verificação aumenta a pausa para 3 s pelo restante da execução. O primeiro download também encerra a aceleração.
+Com seis respostas consecutivas de até 100 ms, o intervalo mínimo entre inícios passa para 650 ms. O webMAN descansa por pelo menos 600 ms após a última resposta e por pelo menos sete vezes a duração dela. Uma única resposta acima de 100 ms desativa esse ritmo até que uma nova sequência de seis respostas rápidas se complete. A conferência final usa as mesmas regras da primeira passagem. Todas as pastas continuam sendo verificadas.
+
+Acima de 120 ms, o intervalo entre inícios volta a ser de pelo menos um segundo. Acima de 180 ms, a pausa volta a 1,5 s. Uma resposta de 500 ms ou mais ou um erro transitório durante a verificação aumenta a pausa para 3 s pelo restante da execução. O primeiro download também encerra a aceleração.
+
+Para acompanhar o desempenho, consulte as linhas `[Conferência]` e `[HTTP]` do registro. Elas mostram quantas listagens foram recebidas antes da conferência e no total, a duração média e máxima das respostas e a quantidade de novas tentativas. O resumo do ciclo inclui o tempo das pausas e do trabalho no PC.
 
 O programa limita cada listagem HTML a 8 MiB e mantém as transferências em série. Depois de estabelecer conexão, se duas operações seguidas esgotarem as tentativas por queda de rede ou sobrecarga HTTP (429 ou 503), ele interrompe o ciclo. A próxima verificação usa o índice das cópias concluídas.
 

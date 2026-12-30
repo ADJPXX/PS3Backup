@@ -16,6 +16,17 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     private int _falhasConsecutivas;
     private readonly RitmoListagens _ritmo = new(intervaloListagemMs);
     private long _fimUltimaResposta;
+    private TimeSpan _tempoListagens;
+    private TimeSpan _maisLenta;
+    private int _retentativas;
+    public int Listagens { get; private set; }
+
+    public void RegistrarResumo()
+    {
+        if (Listagens > 0)
+            Console.WriteLine($"[HTTP] {Listagens} listagens | Média {_tempoListagens.TotalMilliseconds / Listagens:F0} ms" +
+                              $" | Maior duração {_maisLenta.TotalMilliseconds:F0} ms | {_retentativas} nova(s) tentativa(s)");
+    }
 
     public void IniciarIncremental() => _ritmo.IniciarIncremental();
 
@@ -110,8 +121,16 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                     limite.CancelAfter(timeout);
 
                 var resultado = await ler(resposta.Content, limite.Token);
-                if (listagem && !descoberta)
-                    _ritmo.RegistrarResposta(Stopwatch.GetElapsedTime(inicio));
+                if (listagem)
+                {
+                    var duracao = Stopwatch.GetElapsedTime(inicio);
+                    Listagens++;
+                    _tempoListagens += duracao;
+                    if (duracao > _maisLenta)
+                        _maisLenta = duracao;
+                    if (!descoberta)
+                        _ritmo.RegistrarResposta(duracao);
+                }
                 _conectado = true;
                 _falhasConsecutivas = 0;
                 return resultado;
@@ -148,6 +167,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                     pausa = TimeSpan.FromSeconds(35);
                     _intervaloMs = Math.Min(800, _intervaloMs * 2);
                 }
+                _retentativas++;
                 Console.WriteLine($"[AVISO] {url.AbsolutePath} | {motivo} Nova tentativa em {pausa.TotalSeconds} s.");
                 await AguardarAsync(pausa, cancelamento);
             }

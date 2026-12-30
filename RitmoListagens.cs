@@ -8,6 +8,7 @@ internal sealed class RitmoListagens(int intervaloNormalMs)
     private TimeSpan _pausa = TimeSpan.FromMilliseconds(intervaloNormalMs);
     private int _rapidas;
     private int _estaveis;
+    private int _ate100Ms;
     private bool _incremental;
 
     public void IniciarIncremental() => _incremental = true;
@@ -27,21 +28,22 @@ internal sealed class RitmoListagens(int intervaloNormalMs)
         // por segundo, exige duas respostas estáveis ou três rápidas.
         _rapidas = duracao <= TimeSpan.FromMilliseconds(180) ? _rapidas + 1 : 0;
         _estaveis = duracao <= TimeSpan.FromMilliseconds(120) ? _estaveis + 1 : 0;
+        _ate100Ms = duracao <= TimeSpan.FromMilliseconds(100) ? _ate100Ms + 1 : 0;
         if (_estaveis < 2 && _rapidas < 3)
         {
             _pausa = _normal;
             return;
         }
 
-        // Uma oscilação acima de 120 ms exige outra sequência completa.
-        // Mesmo em rede rápida, preserve o descanso do servidor após a leitura.
-        bool estavel = _estaveis >= 3;
-        var entreInicios = TimeSpan.FromMilliseconds(estavel ? 750 : 1000);
-        var descanso = TimeSpan.FromMilliseconds(estavel ? 700 : 850);
-        if (estavel && duracao * 7 > descanso)
+        // Exige uma sequência maior para reduzir mais 100 ms. Uma única
+        // resposta acima do limite já invalida a sequência correspondente.
+        var (intervaloMs, descansoMs) = _ate100Ms >= 6 ? (650, 600) :
+            _estaveis >= 3 ? (750, 700) : (1000, 850);
+        var descanso = TimeSpan.FromMilliseconds(descansoMs);
+        if (_estaveis >= 3 && duracao * 7 > descanso)
             descanso = duracao * 7;
 
-        _pausa = entreInicios - duracao;
+        _pausa = TimeSpan.FromMilliseconds(intervaloMs) - duracao;
         if (_pausa < descanso)
             _pausa = descanso;
     }

@@ -28,6 +28,27 @@ public sealed class ClienteWebManTests : IDisposable
     }
 
     [Fact]
+    public async Task ContaSomenteListagensConcluidasSemIncluirFalhasOuDownloads()
+    {
+        var respostas = new Queue<HttpStatusCode>(
+            [HttpStatusCode.NotFound, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK]);
+        var servidor = new Simulador(() => new HttpResponseMessage(respostas.Dequeue())
+        {
+            Content = new StringContent("conteúdo")
+        });
+        using var http = new HttpClient(servidor);
+        var cliente = Cliente(http);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => cliente.LerPastaAsync(Pasta, default));
+        await cliente.LerPastaAsync(Pasta, default);
+        await cliente.BaixarArquivoAsync(new ItemWebMan(Arquivo, "wm_config.bin", false), Destino, default);
+        await cliente.LerPastaAsync(Pasta, default);
+
+        Assert.Equal(2, cliente.Listagens);
+        Assert.Equal(4, servidor.Pedidos);
+    }
+
+    [Fact]
     public async Task LimitaListagemMesmoSemContentLength()
     {
         var servidor = new Simulador(() =>
