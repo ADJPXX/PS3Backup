@@ -30,26 +30,24 @@ public sealed class RegistroBackupTests
         Assert.Equal(falhaNoFechamento ? 2 : 1, destino.Tentativas);
     }
 
-    [Fact]
-    public void RotacionaEmTrintaEDoisMibEMantemUmUnicoAnterior()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void RecriaLogCheioAoAbrirSemGuardarAnterior(int excedente)
     {
         var pasta = Directory.CreateTempSubdirectory("PS3BackupLog-");
         try
         {
             var caminho = Path.Combine(pasta.FullName, "PS3Backup.log");
-            File.WriteAllText(caminho + ".1", "registro mais antigo");
             using (var antigo = File.Create(caminho))
-                antigo.SetLength(32 * 1024 * 1024);
+                antigo.SetLength(100L * 1024 * 1024 + excedente);
 
             using (var registro = RegistroBackup.TentarAbrir(caminho))
             {
                 Assert.NotNull(registro);
+                Assert.Equal(0, new FileInfo(caminho).Length);
                 Console.WriteLine("saída");
                 Console.Error.WriteLine("erro");
-                using var leitura = File.Open(caminho, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var leitor = new StreamReader(leitura);
-                Assert.EndsWith("] saída", leitor.ReadLine());
-                Assert.EndsWith("] erro", leitor.ReadLine());
             }
             using (var registro = RegistroBackup.TentarAbrir(caminho))
             {
@@ -58,8 +56,40 @@ public sealed class RegistroBackupTests
             }
 
             Assert.Equal(["saída", "erro", "segundo ciclo"], File.ReadLines(caminho).Select(l => l[26..]));
-            Assert.Equal(32 * 1024 * 1024, new FileInfo(caminho + ".1").Length);
-            Assert.Equal(2, pasta.GetFiles().Length);
+            Assert.Single(pasta.GetFiles());
+        }
+        finally
+        {
+            pasta.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void RecriaDuranteOCicloNoLimiteEmBytesIncluindoHoraEAcentos(int excedente)
+    {
+        var pasta = Directory.CreateTempSubdirectory("PS3BackupLog-");
+        try
+        {
+            const long limite = 100L * 1024 * 1024;
+            const string mensagem = "ação";
+            var bytes = 26 + System.Text.Encoding.UTF8.GetByteCount(mensagem + Environment.NewLine);
+            var caminho = Path.Combine(pasta.FullName, "PS3Backup.log");
+            using (var antigo = File.Create(caminho))
+                antigo.SetLength(limite - 2 * bytes + excedente);
+
+            using (var registro = RegistroBackup.TentarAbrir(caminho))
+            {
+                Assert.NotNull(registro);
+                Console.WriteLine(mensagem);
+                Assert.Equal(limite - bytes + excedente, new FileInfo(caminho).Length);
+                Console.Error.WriteLine(mensagem + "\ncontinua");
+                Assert.True(registro.Disponivel);
+            }
+
+            Assert.Single(pasta.GetFiles());
+            Assert.Equal([mensagem, "continua"], File.ReadLines(caminho).Select(l => l[26..]));
         }
         finally
         {
@@ -124,6 +154,42 @@ public sealed class RegistroBackupTests
         Assert.Contains(linhas, l => l.Contains("[AUSENTE]") && l.Contains("/removido"));
         Assert.Contains(linhas, l => l.Contains("[ALTERADO]") && l.Contains("/dados") &&
                                      l.Contains("3 bytes") && l.Contains("4 bytes"));
+    }
+
+    [Fact]
+    public void BloqueioNaTrocaMantemLogAnteriorELimpaTemporario()
+    {
+        var pasta = Directory.CreateTempSubdirectory("PS3BackupLog-");
+        try
+        {
+            const long tamanho = 100L * 1024 * 1024 - 1;
+            var caminho = Path.Combine(pasta.FullName, "PS3Backup.log");
+            using (var antigo = File.Create(caminho))
+                antigo.SetLength(tamanho);
+
+            using (var registro = RegistroBackup.TentarAbrir(caminho))
+            using (File.Open(caminho, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                Assert.NotNull(registro);
+                Console.WriteLine("troca bloqueada");
+                Console.Error.WriteLine("o backup pode continuar");
+                Assert.False(registro.Disponivel);
+                Assert.Equal(tamanho, new FileInfo(caminho).Length);
+                Assert.Single(pasta.GetFiles());
+            }
+
+            using (var registro = RegistroBackup.TentarAbrir(caminho))
+            {
+                Assert.NotNull(registro);
+                Console.WriteLine("registro retomado");
+                Assert.True(registro.Disponivel);
+            }
+            Assert.EndsWith("] registro retomado", Assert.Single(File.ReadLines(caminho)));
+        }
+        finally
+        {
+            pasta.Delete(recursive: true);
+        }
     }
 
     [Fact]

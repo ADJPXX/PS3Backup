@@ -65,6 +65,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         {
             await ExecutarCategoriasAsync(conexao, cancelamento, somenteSaves);
             await ConferirAlteracoesAsync(endereco, cancelamento);
+            resumo.Monitoramento = cliente.PrecisaDescansar ? EstadoMonitoramento.Lento : EstadoMonitoramento.Normal;
             Console.WriteLine("[Conferência] Fim da segunda passagem.");
         }
         catch (ConexaoInterrompidaException ex)
@@ -80,6 +81,8 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
             }
             catch (Exception ex) when (FalhaDeItem(ex))
             {
+                // Sem o índice, uma repetição imediata poderia baixar os mesmos arquivos.
+                resumo.Monitoramento = EstadoMonitoramento.Indisponivel;
                 resumo.RegistrarFalha("Índice", $"Falha ao salvar .ps3backup.json. {ex.Message}");
             }
         }
@@ -189,27 +192,24 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         foreach (var (categoria, raiz, local) in _perfis.OrderBy(p => p.Categoria == "Save"))
         {
             token.ThrowIfCancellationRequested();
-            var alterados = await _conferencia.SelecionarAsync(raiz, _indice,
-                (escopo, url) => LerListagemAsync(categoria, escopo, url, token), token);
-            if (alterados.Count == 0)
-                continue;
-
-            Console.WriteLine($"[{categoria}] Reavaliando {alterados.Count} item(ns) em {raiz.AbsolutePath}");
-            try
-            {
-                var destino = Path.Combine(config.PastaRaiz, categoria);
-                HistoricoSave.ExigirPastaNormal(destino);
-                if (categoria == "Trophy")
-                    OrganizadorTrofeus.ConferirPerfil(destino, config.Perfis, _indice);
-            }
-            catch (Exception ex) when (FalhaDeItem(ex))
-            {
-                resumo.RegistrarFalha(categoria, ex.Message, item: raiz.AbsolutePath);
-                continue;
-            }
             var perfil = raiz.Segments[^2].TrimEnd('/');
-            await BaixarPastaAsync(categoria, raiz, raiz, local, token, alterados,
-                trofeus: categoria == "Trophy" ? new OrganizadorTrofeus(local, perfil) : null);
+            var trofeus = categoria == "Trophy" ? new OrganizadorTrofeus(local, perfil) : null;
+            OrganizadorSaves? organizador = null;
+            bool preparado = false;
+            await foreach (var grupo in _conferencia.SelecionarAsync(raiz, _indice,
+                (escopo, url) => LerListagemAsync(categoria, escopo, url, token), token))
+            {
+                // O índice das pastas locais só é necessário na primeira mudança do perfil.
+                if (!preparado)
+                {
+                    if (!PrepararDestino(categoria, raiz, local, true, null, trofeus, token, out organizador))
+                        break;
+                    preparado = true;
+                }
+
+                Console.WriteLine($"[Conferência] [{categoria}] Reavaliando {grupo[0].Url.AbsolutePath}");
+                await CopiarItensAsync(categoria, raiz, local, grupo, token, null, trofeus, organizador);
+            }
         }
     }
 
@@ -265,14 +265,28 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         List<ItemWebMan> itens, CancellationToken cancelamento, AtualizacaoSave? save = null,
         OrganizadorTrofeus? trofeus = null)
     {
-        OrganizadorSaves? organizador = null;
+        if (PrepararDestino(categoria, raiz, pasta, itens.Count > 0, save, trofeus, cancelamento, out var organizador))
+            await CopiarItensAsync(categoria, raiz, pasta, itens, cancelamento, save, trofeus, organizador);
+    }
+
+    private bool PrepararDestino(string categoria, Uri raiz, string pasta, bool temItens, AtualizacaoSave? save,
+        OrganizadorTrofeus? trofeus, CancellationToken cancelamento, out OrganizadorSaves? organizador)
+    {
+        organizador = null;
         try
         {
+            if (_conferindo && (trofeus != null || categoria == "Save" && save == null))
+            {
+                var destino = Path.Combine(config.PastaRaiz, categoria);
+                HistoricoSave.ExigirPastaNormal(destino);
+                if (trofeus != null)
+                    OrganizadorTrofeus.ConferirPerfil(destino, config.Perfis, _indice);
+            }
             if (save == null)
                 Directory.CreateDirectory(pasta);
             if (Directory.Exists(pasta))
                 HistoricoSave.ExigirPastaNormal(pasta);
-            if (trofeus != null && config.Perfis.Length == 1 && itens.Count > 0)
+            if (trofeus != null && config.Perfis.Length == 1 && temItens)
                 OrganizadorTrofeus.VincularPerfil(pasta, config.Perfis[0]);
             trofeus?.OrganizarExistentes(resumo, cancelamento);
             if (categoria == "Save" && save == null)
@@ -280,14 +294,19 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 organizador = new OrganizadorSaves(pasta, raiz.Segments[^2].TrimEnd('/'), config.LimiteQuarentena);
                 organizador.OrganizarExistentes(resumo, cancelamento);
             }
+            return true;
         }
         catch (Exception ex) when (FalhaDeItem(ex))
         {
             resumo.RegistrarFalha(categoria, ex.Message, item: pasta);
             _conferencia.Ignorar(raiz);
-            return;
+            return false;
         }
+    }
 
+    private async Task CopiarItensAsync(string categoria, Uri raiz, string pasta, List<ItemWebMan> itens,
+        CancellationToken cancelamento, AtualizacaoSave? save, OrganizadorTrofeus? trofeus, OrganizadorSaves? organizador)
+    {
         // Verifica todos os candidatos antes da primeira gravação no destino.
         foreach (var grupo in itens.GroupBy(i => i.Nome, StringComparer.OrdinalIgnoreCase))
         {

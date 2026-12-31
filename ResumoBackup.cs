@@ -10,6 +10,7 @@ internal sealed class ResumoBackup
         string? Alerta = null, bool AlertaDeSave = false);
 
     private readonly List<Destaque> _destaques = [];
+    public EstadoMonitoramento Monitoramento { get; set; } = EstadoMonitoramento.Indisponivel;
     public string Etapa { get; private set; } = "Inicial";
     public void IniciarConferencia() => Etapa = "Conferência";
 

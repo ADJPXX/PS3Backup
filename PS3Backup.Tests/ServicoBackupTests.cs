@@ -126,6 +126,7 @@ public sealed class ServicoBackupTests : IDisposable
         });
 
         Assert.Equal(2, tentativas);
+        Assert.Equal(EstadoMonitoramento.Lento, resumo.Monitoramento);
         Assert.Equal("completo", Ler("Save/antigo.bin"));
         Assert.Equal(0, resumo.Falhas);
     }
@@ -190,11 +191,30 @@ public sealed class ServicoBackupTests : IDisposable
     }
 
     [Fact]
+    public async Task FalhaAoPersistirIndiceEvitaRepetirDownloadsLogoEmSeguida()
+    {
+        _pasta.CreateSubdirectory(".ps3backup.json");
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save or Trophy => Listagem(""),
+            "/dev_hdd0/tmp/" => Listagem("<tr><td><a class='w' href='wm_config.bin'>wm</a></td>" +
+                                         "<td>2 b</td><td>30-Aug-2025 10:00</td></tr>"),
+            _ => Arquivo("wm")
+        });
+
+        Assert.Equal(1, resumo.Falhas);
+        Assert.Equal(EstadoMonitoramento.Indisponivel, resumo.Monitoramento);
+        Assert.Equal("wm", Ler("WebMan/wm_config.bin"));
+        Assert.Empty(_pasta.GetFiles("*.tmp"));
+    }
+
+    [Fact]
     public async Task Ps3OfflineInterrompeAntesDeAlterarDestino()
     {
         GravarAnterior();
         var resumo = await ExecutarAsync(_ => throw new HttpRequestException("Sem conexão"));
         Assert.Equal([Save, Save], _pedidos);
+        Assert.Equal(EstadoMonitoramento.Indisponivel, resumo.Monitoramento);
         Assert.Equal("anterior", Ler("Save/antigo.bin"));
         Assert.Single(_pasta.GetDirectories());
         Assert.Equal((0, 1, 0L), (resumo.Arquivos, resumo.Falhas, resumo.Bytes));

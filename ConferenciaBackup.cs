@@ -1,4 +1,6 @@
-﻿namespace PS3Backup;
+﻿using System.Runtime.CompilerServices;
+
+namespace PS3Backup;
 
 // Guarda só os metadados da primeira passagem. Cada perfil e categoria tem
 // sua própria raiz, mesmo que dois usuários tenham o mesmo identificador de jogo.
@@ -50,33 +52,35 @@ internal sealed class ConferenciaBackup
             $"{item.Tamanho?.ToString("N0") ?? "?"} bytes, {item.Modificado?.ToString("yyyy-MM-dd HH:mm:ss") ?? "data desconhecida"}";
     }
 
-    public async Task<List<ItemWebMan>> SelecionarAsync(Uri raiz, IndiceBackup indice,
-        Func<Uri, Uri, Task<List<ItemWebMan>?>> ler, CancellationToken token)
+    // Entrega cada grupo assim que houver uma diferença. O consumidor termina
+    // a cópia e a validação antes de pedir a próxima listagem ao webMAN.
+    public async IAsyncEnumerable<List<ItemWebMan>> SelecionarAsync(Uri raiz, IndiceBackup indice,
+        Func<Uri, Uri, Task<List<ItemWebMan>?>> ler, [EnumeratorCancellation] CancellationToken token)
     {
         _recentes.Clear();
         if (_falhas.Contains(raiz) || !_pastas.TryGetValue(raiz, out var inicial))
-            return [];
+            yield break;
 
         var atuais = await ler(raiz, raiz);
         if (atuais == null)
-            return [];
+            yield break;
 
         foreach (var removido in inicial[0].Itens.ExceptBy(atuais.Select(i => i.Url), i => i.Url))
             Console.WriteLine($"[Conferência] {removido.Url.AbsolutePath} saiu da listagem. Cópia local preservada.");
 
         var anteriores = inicial[0].Itens.ToLookup(i => i.Nome, StringComparer.OrdinalIgnoreCase);
-        var alteracoes = new List<ItemWebMan>();
         // Inclui o grupo inteiro se surgir uma colisão. O serviço bloqueia
         // todos os candidatos antes de gravar qualquer um deles no Windows.
         foreach (var grupo in atuais.Distinct().GroupBy(i => i.Nome, StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
+            _recentes.Clear();
             var item = grupo.First();
             var antes = anteriores[grupo.Key].Distinct().ToList();
             if (!MesmaListagem(antes, grupo) || indice.PrecisaReler(item))
             {
                 Console.WriteLine($"[Conferência] {(antes.Count == 0 ? "Novo item" : "Rever item")}: {item.Url.AbsolutePath}");
-                alteracoes.AddRange(grupo);
+                yield return grupo.ToList();
                 continue;
             }
 
@@ -108,10 +112,10 @@ internal sealed class ConferenciaBackup
                 else
                     RegistrarDiferencas(itens, depois, "Conferência");
                 _recentes[url] = depois;
-                alteracoes.Add(item);
+                yield return [item];
                 break;
             }
         }
-        return alteracoes;
+        _recentes.Clear();
     }
 }

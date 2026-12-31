@@ -21,6 +21,7 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
     private TimeSpan _maisLenta;
     private int _retentativas;
     public int Listagens { get; private set; }
+    public bool PrecisaDescansar => _retentativas > 0 || _maisLenta >= TimeSpan.FromMilliseconds(500);
 
     public void RegistrarResumo()
     {

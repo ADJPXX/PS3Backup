@@ -17,6 +17,7 @@ internal sealed class Bandeja : ApplicationContext
     private readonly NotifyIcon _icone;
     private readonly Icon _logo;
     private bool _avisoComRegistro;
+    private bool _protecaoSolicitada;
 
     public Bandeja(HttpClient http)
     {
@@ -76,21 +77,21 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    private async Task FazerBackupAsync(CancellationToken cancelamento, bool somenteSaves)
+    private async Task<EstadoMonitoramento> FazerBackupAsync(CancellationToken cancelamento)
     {
         await _operacao.WaitAsync(cancelamento);
         try
         {
             _agora.Enabled = false;
-            _proteger.Enabled = false;
+            _proteger.Text = "Proteger save saudável após a verificação…";
+            _proteger.Enabled = true;
             _proximo.Visible = false;
-            _estado.Text = somenteSaves ? "Verificando saves…" : "Verificando todas as categorias…";
+            _estado.Text = "Verificando todas as categorias…";
             _icone.Text = $"PS3Backup | {_estado.Text}";
             var (resumo, comRegistro) = await Task.Run(
-                () => ExecutarComRegistroAsync(cancelamento, somenteSaves), cancelamento);
+                () => ExecutarComRegistroAsync(cancelamento), cancelamento);
             cancelamento.ThrowIfCancellationRequested();
-            var escopo = somenteSaves ? "Saves" : "Todas as categorias";
-            _estado.Text = $"{DateTime.Now:HH:mm} | {escopo} | {resumo.Arquivos} baixado(s), " +
+            _estado.Text = $"{DateTime.Now:HH:mm:ss} | {resumo.Arquivos} baixado(s), " +
                            $"{resumo.Inalterados} inalterado(s)";
             if (resumo.VersoesSalvas > 0)
                 _estado.Text += resumo.VersoesSalvas == 1
@@ -109,6 +110,7 @@ internal sealed class Bandeja : ApplicationContext
                 _estado.Text += $" | {resumo.Falhas - resumo.Rejeitadas} outra(s) falha(s)";
             if (!comRegistro)
                 _estado.Text += " | Registro indisponível";
+            return resumo.Monitoramento;
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
         {
@@ -117,7 +119,8 @@ internal sealed class Bandeja : ApplicationContext
         catch (Exception ex)
         {
             // Uma falha neste ciclo não deve encerrar o agendamento.
-            _estado.Text = $"Falha às {DateTime.Now:HH:mm} | {ex.Message}";
+            _estado.Text = $"Falha às {DateTime.Now:HH:mm:ss} | {ex.Message}";
+            return EstadoMonitoramento.Indisponivel;
         }
         finally
         {
@@ -126,13 +129,21 @@ internal sealed class Bandeja : ApplicationContext
     }
 
     private async Task<(ResumoBackup Resumo, bool ComRegistro)> ExecutarComRegistroAsync(
-        CancellationToken cancelamento, bool somenteSaves)
+        CancellationToken cancelamento)
     {
         var registro = RegistroBackup.TentarAbrir();
         ResumoBackup resumo;
         try
         {
-            resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento, somenteSaves);
+            resumo = await Program.ExecutarBackupAsync(_http, Configuracao.CaminhoPadrao(), cancelamento);
+            var pausa = AgendadorBackup.Pausa(resumo.Monitoramento);
+            var situacao = resumo.Monitoramento switch
+            {
+                EstadoMonitoramento.Normal => "Ciclo concluído",
+                EstadoMonitoramento.Lento => "Lentidão ou nova tentativa de conexão",
+                _ => "Monitoramento temporariamente indisponível"
+            };
+            Console.WriteLine($"[Monitoramento] {situacao} | Próxima verificação em {pausa.TotalSeconds} s.");
         }
         catch (OperationCanceledException) when (cancelamento.IsCancellationRequested)
         {
@@ -151,7 +162,7 @@ internal sealed class Bandeja : ApplicationContext
         return (resumo, registro?.Disponivel == true);
     }
 
-    private async Task<bool> AguardarAsync(TimeSpan espera, CancellationToken cancelamento)
+    private async Task AguardarAsync(TimeSpan espera, CancellationToken cancelamento)
     {
         // Cada espera aceita um único clique, mesmo se ele coincidir com o horário automático.
         using var agora = new SemaphoreSlim(0, 1);
@@ -169,8 +180,8 @@ internal sealed class Bandeja : ApplicationContext
         _proximo.Visible = true;
         _icone.Text = $"PS3Backup | {_proximo.Text}";
         _agora.Click += Antecipar;
-        _agora.Enabled = true;
-        _proteger.Enabled = true;
+        _proteger.Text = "Proteger save saudável…";
+        _agora.Enabled = _proteger.Enabled = !_protecaoSolicitada;
         try
         {
             await agora.WaitAsync(espera, cancelamento);
@@ -182,18 +193,14 @@ internal sealed class Bandeja : ApplicationContext
             _proximo.Visible = false;
             _agora.Click -= Antecipar;
         }
-
-        // Se o usuário estiver protegendo uma versão, o agendador deve contar
-        // esse atraso antes de decidir entre a verificação parcial e a completa.
-        await _operacao.WaitAsync(cancelamento);
-        _operacao.Release();
-        return manual;
     }
 
     private async void ProtegerAsync(object? remetente, EventArgs evento)
     {
-        if (_cancelamento.IsCancellationRequested || !_operacao.Wait(0))
+        if (_cancelamento.IsCancellationRequested || _protecaoSolicitada)
             return;
+        _protecaoSolicitada = true;
+        bool adquiriu = false;
         _agora.Enabled = false;
         _proteger.Enabled = false;
         string mensagem;
@@ -201,6 +208,11 @@ internal sealed class Bandeja : ApplicationContext
         string? selecionada = null;
         try
         {
+            // Aceita o clique durante uma verificação, mas só abre o seletor
+            // quando a publicação e a rotação do histórico tiverem terminado.
+            await _operacao.WaitAsync(_cancelamento.Token);
+            adquiriu = true;
+            _cancelamento.Token.ThrowIfCancellationRequested();
             var config = Configuracao.Carregar(Configuracao.CaminhoPadrao());
             var saves = Path.Combine(config.PastaRaiz, "Save");
             if (!Directory.Exists(saves))
@@ -245,7 +257,9 @@ internal sealed class Bandeja : ApplicationContext
         }
         finally
         {
-            _operacao.Release();
+            _protecaoSolicitada = false;
+            if (adquiriu)
+                _operacao.Release();
             _agora.Enabled = _proteger.Enabled = !_cancelamento.IsCancellationRequested && _proximo.Available;
         }
 

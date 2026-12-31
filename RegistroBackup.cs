@@ -4,11 +4,11 @@ namespace PS3Backup;
 
 internal sealed class RegistroBackup : TextWriter
 {
-    private const long Limite = 32 * 1024 * 1024;
+    private const long Limite = 100L * 1024 * 1024;
     public static string Caminho => Path.Combine(AppContext.BaseDirectory, "PS3Backup.log");
     private readonly TextWriter _saida = Console.Out;
     private readonly TextWriter _erros = Console.Error;
-    private readonly TextWriter _arquivo;
+    private TextWriter _arquivo;
     private bool _fechado;
     private bool _inicioLinha = true;
     public bool Disponivel { get; private set; } = true;
@@ -19,17 +19,33 @@ internal sealed class RegistroBackup : TextWriter
         try
         {
             caminho ??= Caminho;
-            var log = new FileInfo(caminho);
-            if (log.Exists && log.Length >= Limite)
-                File.Move(caminho, caminho + ".1", overwrite: true);
-
-            return new RegistroBackup(new StreamWriter(caminho, append: true, new UTF8Encoding(false)), manterConsole);
+            var cheio = new FileInfo(caminho) is { Exists: true, Length: >= Limite };
+            return new RegistroBackup(AbrirArquivo(caminho, cheio), manterConsole);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // O registro pode estar bloqueado. A cópia ainda deve ser tentada.
             return null;
         }
+    }
+
+    private static StreamWriter AbrirArquivo(string caminho, bool recriar)
+    {
+        if (recriar)
+        {
+            // Só descarta o registro anterior se o Windows aceitar a substituição.
+            var novo = $"{caminho}.{Guid.NewGuid():N}.tmp";
+            using (File.Open(novo, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            try
+            {
+                File.Move(novo, caminho, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(novo);
+            }
+        }
+        return new StreamWriter(caminho, append: true, new UTF8Encoding(false));
     }
 
     internal RegistroBackup(TextWriter arquivo, bool manterConsole = false)
@@ -82,27 +98,48 @@ internal sealed class RegistroBackup : TextWriter
                 var linhas = (texto ?? "").ReplaceLineEndings("\n").Split('\n');
                 for (int i = 0; i < linhas.Length; i++)
                 {
-                    var linha = linhas[i];
-                    if (_inicioLinha && linha.Length > 0)
-                        linha = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {linha}";
-                    if (novaLinha || i < linhas.Length - 1)
-                    {
-                        _arquivo.WriteLine(linha);
-                        _inicioLinha = true;
-                    }
-                    else if (linha.Length > 0)
-                    {
-                        _arquivo.Write(linha);
-                        _inicioLinha = false;
-                    }
+                    bool terminar = novaLinha || i < linhas.Length - 1;
+                    if (terminar || linhas[i].Length > 0)
+                        GravarTrecho(linhas[i], terminar);
                 }
             }
-            _arquivo.Flush();
+            else
+                _arquivo.Flush();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Disponivel = false;
         }
+    }
+
+    private void GravarTrecho(string texto, bool terminar)
+    {
+        static string ComHora(string valor) => $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {valor}";
+
+        var linha = _inicioLinha && texto.Length > 0 ? ComHora(texto) : texto;
+        if (_arquivo is StreamWriter { BaseStream: FileStream arquivo })
+        {
+            // Inclui o horário, os acentos e a quebra de linha no tamanho real em UTF-8.
+            // A mensagem que atingiria o limite já pertence ao novo registro.
+            long bytes = Encoding.GetByteCount(linha) + (terminar ? Encoding.GetByteCount(_arquivo.NewLine) : 0);
+            if (arquivo.Position + bytes >= Limite)
+            {
+                var caminho = arquivo.Name;
+                _arquivo.Dispose();
+                _arquivo = AbrirArquivo(caminho, recriar: true);
+                if (bytes >= Limite)
+                    linha = ComHora("[AVISO] Uma mensagem excedeu o limite do registro.");
+                else if (!_inicioLinha && texto.Length > 0)
+                    linha = ComHora(texto);
+            }
+        }
+
+        if (terminar)
+            _arquivo.WriteLine(linha);
+        else
+            _arquivo.Write(linha);
+        _arquivo.Flush();
+        _inicioLinha = terminar;
     }
 
     protected override void Dispose(bool disposing)

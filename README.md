@@ -4,13 +4,25 @@ Aplicativo para Windows em .NET 10 que copia saves, troféus e configurações d
 
 ## Uso
 
-Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Na abertura ele verifica todas as categorias. Depois verifica os saves a cada 5 minutos e os troféus e configurações a cada 10 minutos. Para usar novamente após reiniciar o Windows, abra o executável.
+Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Ao abrir, ele começa a monitorar saves, troféus e configurações. Cada ciclo lê as três categorias e faz uma segunda conferência. Ao detectar uma mudança, o programa inicia a atualização do item no próprio ciclo. Para saves, aguarda três segundos e confere se a listagem continua estável antes de baixar. Para usar novamente após reiniciar o Windows, abra o executável.
 
-Clique com o botão direito no ícone para consultar o resultado e o horário do próximo backup, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o agendamento. O registro `PS3Backup.log` fica ao lado do executável. Ao atingir 32 MiB, a próxima abertura guarda o registro anterior em `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
+Clique com o botão direito no ícone para consultar o resultado e o horário da próxima verificação, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o monitoramento.
+
+O registro `PS3Backup.log` fica ao lado do executável. O limite é de 100 MiB (104.857.600 bytes). Se a próxima mensagem fizer o arquivo atingir ou ultrapassar o limite, o programa substitui o log por um novo de mesmo nome e grava nele essa mensagem, inclusive durante uma cópia. Se o arquivo já estiver cheio ao abrir, também é recriado. O programa não gera mais `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
 
 **Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`.
 
-Os intervalos contam entre os inícios das verificações. Se uma cópia demorar, o programa pula os horários vencidos e evita sobreposições. **Fazer backup agora** verifica todas as categorias e reinicia a contagem. Só uma instância pode rodar por sessão do Windows.
+## Monitoramento de alterações
+
+O aplicativo detecta alterações consultando as pastas por HTTP. A detecção depende do tempo até a próxima leitura de cada pasta. Se o jogo salvar várias vezes entre duas leituras, só a versão que ainda estiver disponível poderá ser copiada.
+
+Após terminar a segunda conferência, o programa dá um descanso ao webMAN antes de iniciar outro ciclo. A linha `[Monitoramento]` no registro informa a pausa prevista.
+
+- **5 segundos** em condições normais. O tempo de percorrer as pastas se soma a essa pausa.
+- **30 segundos** se uma listagem demorar pelo menos 500 ms ou houver nova tentativa de uma requisição.
+- **5 minutos** se o PS3 não for encontrado, a conexão for interrompida ou o programa não conseguir iniciar o ciclo ou gravar o índice.
+
+Durante a pausa, **Fazer backup agora** antecipa a próxima leitura. A proteção manual de um save pode adiar o início da verificação até terminar. Os ciclos não se sobrepõem. Só uma instância pode rodar por sessão do Windows.
 
 ## Como localizar o resultado de cada pasta
 
@@ -51,12 +63,12 @@ As datas seguem `DD_MM_AAAA - HH_MM_SS` no horário local do computador. O Windo
 
 Se o programa fechar durante a publicação de uma versão, a próxima leitura do histórico confere se a pasta completa chegou ao destino. Uma tentativa interrompida antes da transferência da pasta não entra na rotação. Se o controle for alterado durante uma cópia ou uma proteção manual, o programa interrompe a operação desse save e preserva o histórico encontrado.
 
-O aplicativo consulta as listagens HTTP enquanto está aberto. Se houver várias gravações entre duas consultas, só a última disponível poderá ser copiada. Cada pasta de save tem seu próprio histórico. Troféus e configurações continuam com a cópia incremental atual.
+Troféus e configurações mantêm uma única cópia incremental por arquivo.
 
 ## Proteção manual de um save saudável
 
-1. Confirme que o jogo carrega a versão que deseja guardar. Aguarde o fim da verificação atual.
-2. Clique com o botão direito no ícone e escolha **Proteger save saudável…**. Abra o jogo, entre na pasta do save e selecione uma das datas.
+1. Confirme que o jogo carrega a versão que deseja guardar.
+2. Clique com o botão direito no ícone e escolha **Proteger save saudável…**. Se houver uma verificação em andamento, o seletor abrirá assim que ela terminar. Abra o jogo, entre na pasta do save e selecione uma das datas.
 3. Confira o caminho antes de confirmar. O programa faz uma cópia local independente em `Save\<jogo>\<save>\Protegido\<data>\`. Com vários perfis, o ID vem antes do jogo.
 
 Cada save pode ter uma cópia protegida além das três versões automáticas. Só uma nova proteção manual confirmada pode substituir a anterior. A versão antiga permanece se a cópia ou a validação falhar. Para restaurar, use o conteúdo da pasta datada dentro de `Protegido` e siga o guia do save.
@@ -126,7 +138,7 @@ O backup mantém os arquivos locais que deixaram de existir no console. Se houve
 
 ## Mudanças durante o backup
 
-Ao fim de cada ciclo, o programa faz uma rodada adicional de conferência das listagens. No ciclo completo, confere as rotas configuradas do webMAN, os troféus e por último os saves de cada perfil. No ciclo de saves, confere apenas os saves. Se a pasta `savedata` ainda não existia no console, procura por ela mais uma vez.
+Ao fim de cada ciclo, o programa faz uma rodada adicional de conferência das listagens. Confere as rotas configuradas do webMAN, os troféus e por último os saves de cada perfil. Cada jogo alterado é processado antes da leitura do próximo jogo. Se a pasta `savedata` ainda não existia no console, procura por ela mais uma vez.
 
 O programa compara nomes, tamanhos e datas, inclusive nas subpastas. Saves novos ou alterados passam pela validação habitual ainda no mesmo ciclo. Se a listagem do save mudar durante a transferência, a tentativa é descartada e o histórico anterior fica intacto. O programa tenta de novo no próximo ciclo. Consulte as entradas `[Conferência]` em `PS3Backup.log`.
 

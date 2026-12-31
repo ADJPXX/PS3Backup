@@ -119,10 +119,10 @@ public static class Program
     }
 
     internal static async Task<ResumoBackup> ExecutarBackupAsync(HttpClient http, string arquivo,
-        CancellationToken cancelamento, bool somenteSaves = false)
+        CancellationToken cancelamento)
     {
         var tempo = Stopwatch.StartNew();
-        Console.WriteLine(somenteSaves ? "[INÍCIO] Verificando saves" : "[INÍCIO] Verificando todas as categorias");
+        Console.WriteLine("[INÍCIO] Verificando todas as categorias");
         var resumo = new ResumoBackup();
         try
         {
@@ -130,7 +130,7 @@ public static class Program
             var configuracao = Configuracao.Carregar(arquivo);
             var cliente = new ClienteWebMan(http, TimeSpan.FromSeconds(configuracao.TimeoutSegundos));
             var servico = new ServicoBackup(configuracao, cliente, resumo);
-            await servico.ExecutarAsync(cancelamento, somenteSaves);
+            await servico.ExecutarAsync(cancelamento);
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException
                                    or IOException or UnauthorizedAccessException or NotSupportedException)

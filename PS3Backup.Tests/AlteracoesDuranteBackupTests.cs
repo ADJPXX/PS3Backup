@@ -18,6 +18,46 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
     private string Local(string caminho) => Path.Combine(_raiz.FullName, caminho);
     private HistoricoSave Historico(string id) => new(Local("Save/ABC/" + id), Perfil);
 
+    [Theory]
+    [InlineData(Jogo + "dados", "Save")]
+    [InlineData(Trophy + "trofeu.dat", "Trophy")]
+    [InlineData(Config, "WebMan")]
+    public async Task MonitoraTodasAsCategoriasECopiaSoOArquivoQueMudouEntreCiclos(string arquivo, string categoria)
+    {
+        using var cancelar = new CancellationTokenSource();
+        int ciclo = 0;
+        await AgendadorBackup.ExecutarAsync(async token =>
+        {
+            ciclo++;
+            int Minuto(string rota) => ciclo > 1 && rota == arquivo ? 2 : 1;
+            var resumo = await ExecutarAsync(rota => rota switch
+            {
+                Save => Lista(Pasta("JOGO")),
+                Jogo => Lista(Sfo + Arquivo("dados", Minuto(Jogo + "dados"))),
+                Trophy => Lista(Arquivo("trofeu.dat", Minuto(Trophy + "trofeu.dat"))),
+                Tmp => Lista(Arquivo("wm_config.bin", Minuto(Config))),
+                Jogo + "dados" or Trophy + "trofeu.dat" or Config => new StringContent(Minuto(rota) == 2 ? "novo" : "bom!"),
+                _ => null
+            });
+
+            Assert.Equal(0, resumo.Falhas);
+            Assert.Equal(ciclo == 1 ? 4 : ciclo == 2 ? 1 : 0, resumo.Arquivos);
+            if (ciclo == 2)
+                Assert.Single(_pedidos, p => p == arquivo);
+            if (ciclo == 3)
+                cancelar.Cancel();
+            return resumo.Monitoramento;
+        }, (pausa, token) =>
+        {
+            Assert.Equal(TimeSpan.FromSeconds(5), pausa);
+            return Task.CompletedTask;
+        }, cancelar.Token);
+
+        var pasta = categoria == "Save" ? Historico("JOGO").Atual : Local(categoria);
+        Assert.Equal("novo", File.ReadAllText(Path.Combine(pasta, Path.GetFileName(arquivo))));
+        Assert.Equal(categoria == "Save" ? 2 : 1, Historico("JOGO").Versoes.Count());
+    }
+
     [Fact]
     public async Task PrimeiroSaveCriaPastaAntesAusenteNoConsole()
     {
@@ -155,6 +195,29 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         Assert.Equal((1, 1, 1, 0), (resumo.VersoesSalvas, resumo.Arquivos, resumo.Inalterados, resumo.Falhas));
         Assert.Equal("novo", File.ReadAllText(Path.Combine(Historico("JOGO").Atual, "dados")));
         Assert.Equal([Save, Jogo, Save, Jogo, Jogo, Jogo + "dados", Jogo], _pedidos);
+    }
+
+    [Fact]
+    public async Task CopiaCadaAlteracaoAntesDeConferirOProximoJogo()
+    {
+        var resumo = await ExecutarAsync(rota =>
+        {
+            var mudou = _pedidos.Contains(Config);
+            return rota switch
+            {
+                Save => Lista(Pasta("JOGO") + Pasta("NOVO")),
+                Jogo or Novo => Lista(Sfo + Arquivo("dados", mudou ? 2 : 1)),
+                Jogo + "dados" or Novo + "dados" => new StringContent(mudou ? "novo" : "bom!"),
+                _ => null
+            };
+        });
+
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(4, resumo.VersoesSalvas);
+        var conferencia = _pedidos.Skip(_pedidos.LastIndexOf(Save)).ToList();
+        Assert.Equal([Save, Jogo, Jogo, Jogo + "dados", Jogo, Novo, Novo, Novo + "dados", Novo], conferencia);
+        foreach (var id in new[] { "JOGO", "NOVO" })
+            Assert.Equal(["bom!", "novo"], Historico(id).Versoes.Select(p => File.ReadAllText(Path.Combine(p, "dados"))));
     }
 
     [Fact]
