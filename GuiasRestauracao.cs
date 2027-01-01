@@ -250,6 +250,9 @@ internal static class GuiasRestauracao
             Arquivos configurados no PC e destinos originais no PS3
             {arquivos}
 
+            Se houver uma pasta dev_hdd0-xmlhost, consulte o COMO RESTAURAR.txt
+            dentro dela para recuperar o menu e os recursos de game_plugin.
+
             Restaure apenas arquivos que estejam presentes no backup e cuja origem
             você reconheça. Prefira a mesma versão do webMAN MOD e o mesmo console.
             Este backup não reinstala o plugin. O arquivo wm_config.bin pode conter
@@ -281,9 +284,129 @@ internal static class GuiasRestauracao
             """;
     }
 
-    public static void Gravar(string pasta, string texto)
+    public static string Xmb(Uri endereco) => $"""
+        {Assinatura}XMB
+
+        Origem da leitura no PS3      {PersonalizacaoXmb.Flash}
+        Pasta local e destino de restauração no PS3
+        XMB\dev_flash-xmb\xmb\  ->  {PersonalizacaoXmb.DestinoFlash}
+
+        ANTES DE ALTERAR A FLASH
+
+        Um XML incompatível ou incompleto pode impedir a inicialização da XMB.
+        Confirme a mesma versão e variante do firmware (CFW) de origem. Depois
+        de atualizar o CFW, não grave os XMLs antigos sobre os da nova versão.
+        O PS3Backup só faz a leitura. Ele não habilita a escrita na flash.
+
+        1. Guarde uma reserva dos arquivos atuais do console fora deste backup.
+           Confirme que tem como recuperá-los mesmo se o menu não abrir.
+        2. Para o submenu do PS Vita, confira primeiro game_plugin\mygames.xml
+           e restaure {PersonalizacaoXmb.Menu}
+           seguindo o guia em XMB\dev_hdd0-xmlhost.
+        3. Confira as falhas em PS3Backup.log. A cópia incremental pode conter
+           arquivos de ciclos diferentes. Para as categorias Jogo e Rede,
+           confirme a presença e a compatibilidade destes quatro arquivos
+           antes de selecionar o que precisa restaurar.
+
+           category_game.xml           category_game_tool2.xml
+           category_network.xml        category_network_tool2.xml
+
+        {Ftp(endereco)}
+
+        RESTAURAÇÃO MANUAL DA XMB
+
+        1. Só prossiga se souber habilitar e desabilitar a escrita na flash e
+           tiver verificado a reserva. Se /dev_blind não estiver disponível
+           para escrita, pare. Não tente gravar em /dev_flash.
+        2. Abra xmb no PC e o destino indicado acima no PS3. Envie apenas
+           os arquivos necessários, um por vez, sem criar xmb/xmb. Não apague
+           a pasta de destino. Compare os arquivos enviados com a cópia local
+           baixando-os de volta em uma pasta separada.
+        3. Se houver falha, recupere os originais e confira antes de reiniciar.
+           Desabilite a escrita na flash ao terminar. Depois da conferência,
+           reinicie e teste Jogo, Rede e o submenu do PS Vita. Confira se o
+           mmCM abre pelo submenu e se os jogos instalados aparecem uma só vez.
+        """;
+
+    public static string MenuXmb(Uri endereco) => $"""
+        {Assinatura}XMB — Menu personalizado
+
+        Arquivo local e destino original no PS3
+        XMB\dev_hdd0-xmlhost\custom_menu.xml  ->  {PersonalizacaoXmb.Menu}
+
+        Este arquivo define o submenu personalizado do PS Vita. O mesmo arquivo
+        também fica em WebMan\dev_hdd0-xmlhost\xmlhost. Restaure uma única
+        cópia. Se elas divergirem, confira a origem e o registro antes de seguir.
+
+        {Ftp(endereco)}
+
+        RESTAURAÇÃO DO MENU DEPOIS DE CONECTAR
+
+        1. Abra {PersonalizacaoXmb.Xmlhost} no PS3. Guarde o custom_menu.xml
+           atual em uma pasta separada no PC. Confira se os recursos usados pelo
+           menu, em especial game_plugin/mygames.xml, estão disponíveis.
+        2. Envie apenas custom_menu.xml com um nome temporário livre. Confira
+           os bytes, renomeie o arquivo atual para um nome de reserva e dê ao
+           novo arquivo o nome custom_menu.xml. Se a troca falhar, recoloque
+           o anterior. Esta etapa não exige escrita na flash.
+        3. Restaure o menu antes dos XMLs da XMB que fazem referência a ele.
+           Se necessário, consulte o guia em XMB\dev_flash-xmb. O XML não
+           instala o multiMAN nem o webMAN MOD. Confira o submenu após reiniciar.
+        """;
+
+    public static string Xmlhost(Uri endereco) => $"""
+        {Assinatura}WebMan — xmlhost
+
+        Pasta local e destino original no PS3
+        WebMan\dev_hdd0-xmlhost\xmlhost\  ->  {PersonalizacaoXmb.Xmlhost}
+
+        Esta cópia inclui as subpastas de xmlhost, como game_plugin, com os
+        menus e recursos do webMAN MOD. Prefira a mesma versão do plugin e o
+        mesmo console. Alguns arquivos, como listas de jogos, podem ser gerados
+        novamente pelo webMAN. Confira se correspondem à instalação atual.
+
+        {Ftp(endereco)}
+
+        RESTAURAÇÃO DE XMLHOST DEPOIS DE CONECTAR
+
+        1. Baixe a pasta xmlhost atual do PS3 para outro local no PC e confira
+           a reserva. Não substitua a pasta /dev_hdd0/ inteira.
+        2. Abra xmlhost nos dois lados. Envie o conteúdo necessário mantendo
+           os nomes e subpastas originais. Não crie xmlhost/xmlhost. Confira
+           a fila e os tamanhos. Exemplo de destino para o menu do webMAN
+           {PersonalizacaoXmb.Xmlhost}game_plugin/mygames.xml
+        3. Se incluir custom_menu.xml, não envie também a cópia da pasta XMB.
+           Confira esse arquivo antes de restaurar os XMLs da flash.
+        4. Se houver falhas, recoloque a reserva. Encerre o FTP, reinicie o
+           console e confira os menus antes de reabrir o PS3Backup.
+        """;
+
+    public static void Gravar(string pasta, string texto, string? destinoRestauracao = null)
     {
         var caminho = Path.Combine(pasta, Nome);
+        GravarTexto(caminho, texto);
+        if (destinoRestauracao == null)
+            return;
+
+        // Só substitui o marcador manual se o guia correto estiver no disco.
+        // Notas pessoais, links e guias de terceiros permanecem intactos.
+        var marcador = new FileInfo(Path.Combine(pasta, "path.txt"));
+        if (!marcador.Exists || marcador.Length > 512 || marcador.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            return;
+        var guia = new FileInfo(caminho);
+        if (!guia.Exists || guia.Length > 65536 || guia.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            File.ReadAllText(caminho) != texto)
+            return;
+        var anterior = File.ReadAllText(marcador.FullName).Trim();
+        if (anterior == destinoRestauracao || anterior == destinoRestauracao.TrimEnd('/'))
+        {
+            marcador.Delete();
+            Console.WriteLine($"[Guia] Caminho de path.txt incorporado em {caminho}");
+        }
+    }
+
+    private static void GravarTexto(string caminho, string texto)
+    {
         var existe = File.Exists(caminho);
         if (existe)
         {

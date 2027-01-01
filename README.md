@@ -1,16 +1,16 @@
 # PS3Backup
 
-Aplicativo para Windows em .NET 10 que copia saves, troféus e configurações do webMAN MOD por HTTP.
+Aplicativo para Windows em .NET 10 que copia saves, troféus, a personalização da XMB e arquivos do webMAN MOD por HTTP.
 
 ## Uso
 
-Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Ao abrir, ele começa a monitorar saves, troféus e configurações. Cada ciclo lê as três categorias e faz uma segunda conferência. Ao detectar uma mudança, o programa inicia a atualização do item no próprio ciclo. Para saves, aguarda três segundos e confere se a listagem continua estável antes de baixar. Para usar novamente após reiniciar o Windows, abra o executável.
+Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo. O aplicativo fica na área de notificação do Windows, ao lado do relógio. Ao abrir, ele começa a monitorar as categorias configuradas. Cada ciclo faz uma primeira cópia e uma segunda conferência. Ao detectar uma mudança, o programa inicia a atualização do item no próprio ciclo. Para saves, aguarda três segundos e confere se a listagem continua estável antes de baixar. Para usar novamente após reiniciar o Windows, abra o executável.
 
 Clique com o botão direito no ícone para consultar o resultado e o horário da próxima verificação, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o monitoramento.
 
 O registro `PS3Backup.log` fica ao lado do executável. O limite é de 100 MiB (104.857.600 bytes). Se a próxima mensagem fizer o arquivo atingir ou ultrapassar o limite, o programa substitui o log por um novo de mesmo nome e grava nele essa mensagem, inclusive durante uma cópia. Se o arquivo já estiver cheio ao abrir, também é recriado. O programa não gera mais `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
 
-**Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy` e `WebMan`.
+**Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy`, `WebMan` e `XMB`.
 
 ## Monitoramento de alterações
 
@@ -63,7 +63,7 @@ As datas seguem `DD_MM_AAAA - HH_MM_SS` no horário local do computador. O Windo
 
 Se o programa fechar durante a publicação de uma versão, a próxima leitura do histórico confere se a pasta completa chegou ao destino. Uma tentativa interrompida antes da transferência da pasta não entra na rotação. Se o controle for alterado durante uma cópia ou uma proteção manual, o programa interrompe a operação desse save e preserva o histórico encontrado.
 
-Troféus e configurações mantêm uma única cópia incremental por arquivo.
+Troféus, XMB e webMAN mantêm uma única versão incremental por arquivo.
 
 ## Proteção manual de um save saudável
 
@@ -110,11 +110,27 @@ Na verificação completa, o programa lê o título nos arquivos locais `TROPCON
 
 **Restauração dos troféus.** Consulte `Trophy\COMO RESTAURAR.txt`. Monte uma cópia de trabalho com todas as pastas NPWR diretamente ao lado de `_TROPSYS_` do mesmo perfil. Os nomes dos jogos e os guias ficam apenas no PC.
 
+## Personalização da XMB e recursos do webMAN
+
+O ciclo completo da bandeja e o comando `--uma-vez` incluem estas pastas automaticamente, inclusive com um `appsettings.json` antigo. Não é preciso acrescentar os XMLs a `ArquivosWebMan`. Essa lista continua cuidando de arquivos avulsos, como `wm_config.bin`. Para desativar apenas as novas cópias, defina `"IncluirXmbEXmlhost": false`.
+
+| Origem no PS3 | Destino dentro de `PastaRaiz` |
+| --- | --- |
+| `/dev_flash/vsh/resource/explore/xmb/` | `XMB\dev_flash-xmb\xmb\` |
+| `/dev_hdd0/xmlhost/custom_menu.xml` | `XMB\dev_hdd0-xmlhost\custom_menu.xml` |
+| `/dev_hdd0/xmlhost/` | `WebMan\dev_hdd0-xmlhost\xmlhost\` |
+
+O programa percorre as duas árvores completas, inclusive `game_plugin` e suas subpastas, sem filtrar extensões. O menu personalizado já faz parte de `xmlhost`. O programa usa a cópia conferida no PC para manter a segunda via na XMB, sem outro download. Se essa segunda via faltar ou estiver danificada, o próximo ciclo pode recuperá-la localmente.
+
+Cada uma das três pastas `dev_*` da tabela recebe um `COMO RESTAURAR.txt`. O programa só remove o antigo `path.txt` depois de conferir o guia gravado e confirmar que o marcador contém apenas o destino esperado. Anotações particulares e arquivos das árvores copiadas são preservados.
+
+**Antes de atualizar o firmware ou reinstalar o sistema**, guarde uma cópia à parte da personalização que funciona. Uma nova leitura pode substituir os XMLs personalizados pelos que estiverem no PS3. Para restaurar o submenu personalizado, confira primeiro `game_plugin/mygames.xml` e `custom_menu.xml`. Depois consulte o guia da XMB para os arquivos de Jogo e Rede. A leitura usa `/dev_flash/`. O caminho `/dev_blind/vsh/resource/explore/xmb/` é exclusivo do guia de restauração manual. O aplicativo não habilita a escrita na flash.
+
 ## Guias de restauração
 
 O PS3Backup gera arquivos `COMO RESTAURAR.txt` em português. Para encontrá-los, clique em **Abrir pasta raiz dos backups** e entre em `Save`. Cada jogo tem um guia de navegação. Dentro da pasta do save, o guia ao lado das datas indica o perfil, o nome original, o destino no PS3 e os procedimentos por pendrive ou rede com FileZilla Client e WinSCP. Com mais de um perfil, escolha primeiro a pasta do usuário.
 
-Na verificação completa, o programa também atualiza os guias em \`Trophy\` e \`WebMan\`. O primeiro diferencia a sincronização pela PSN da recuperação local e relaciona os perfis. O segundo informa o destino de cada arquivo de configuração. Os guias usam o último endereço conhecido do console. Confirme a porta e as credenciais FTP no webMAN.
+Na verificação completa, o programa também atualiza os guias em `Trophy` e `WebMan`. O primeiro diferencia a sincronização pela PSN da recuperação local e relaciona os perfis. O segundo informa o destino de cada arquivo de configuração. Os guias usam o último endereço conhecido do console. Confirme a porta e as credenciais FTP no webMAN.
 
 Encerre o PS3Backup antes de restaurar e guarde a cópia atual em outro local. Nunca transfira os guias, os arquivos de controle do programa ou a pasta de data para o PS3. A restauração é manual. O aplicativo continua acessando o console apenas para leitura por HTTP.
 
@@ -128,7 +144,7 @@ Para uma execução avulsa pelo terminal, use `PS3Backup.exe --uma-vez` com a in
 
 ## Backup incremental
 
-O modo incremental é automático. Na primeira execução sem índice, o aplicativo baixa os arquivos e cria `.ps3backup.json` na raiz do destino. Mantenha esse arquivo junto de `Save`, `Trophy` e `WebMan`, inclusive ao mover o backup para outro disco.
+O modo incremental é automático. Na primeira execução sem índice, o aplicativo baixa os arquivos e cria `.ps3backup.json` na raiz do destino. Mantenha esse arquivo junto de `Save`, `Trophy`, `WebMan` e `XMB`, inclusive ao mover o backup para outro disco.
 
 Nas execuções seguintes, o aplicativo consulta as listagens do PS3 e compara a data e o tamanho em bytes de cada arquivo com o índice. Antes de pular um download, verifica também o SHA-256 da cópia local. Recupera arquivos ausentes ou danificados e baixa arquivos novos, alterados ou sem metadados confiáveis. O resumo contabiliza os bytes dos arquivos baixados, sem incluir as listagens HTML.
 
@@ -138,7 +154,7 @@ O backup mantém os arquivos locais que deixaram de existir no console. Se houve
 
 ## Mudanças durante o backup
 
-Ao fim de cada ciclo, o programa faz uma rodada adicional de conferência das listagens. Confere as rotas configuradas do webMAN, os troféus e por último os saves de cada perfil. Cada jogo alterado é processado antes da leitura do próximo jogo. Se a pasta `savedata` ainda não existia no console, procura por ela mais uma vez.
+Ao fim de cada ciclo, o programa faz uma rodada adicional de conferência das listagens. Confere as rotas configuradas do webMAN, os troféus, as pastas de personalização habilitadas e por último os saves de cada perfil. Cada jogo alterado é processado antes da leitura do próximo jogo. Se a pasta `savedata` ainda não existia no console, procura por ela mais uma vez.
 
 O programa compara nomes, tamanhos e datas, inclusive nas subpastas. Saves novos ou alterados passam pela validação habitual ainda no mesmo ciclo. Se a listagem do save mudar durante a transferência, a tentativa é descartada e o histórico anterior fica intacto. O programa tenta de novo no próximo ciclo. Consulte as entradas `[Conferência]` em `PS3Backup.log`.
 

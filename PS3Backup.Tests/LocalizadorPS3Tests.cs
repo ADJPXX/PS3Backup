@@ -24,6 +24,7 @@ public sealed class LocalizadorPS3Tests : IDisposable
             Perfis = new[] { "00000006" },
             PastaRaiz = Path.Combine(_pasta.FullName, "backup"),
             TimeoutSegundos = 10,
+            IncluirXmbEXmlhost = false,
             ArquivosWebMan = new[] { WebMan },
             Extra = new { Descricao = "Preservar esta opção", Valor = 17 }
         }));
@@ -56,6 +57,8 @@ public sealed class LocalizadorPS3Tests : IDisposable
             Assert.Equal(0, resumo.Falhas);
             Assert.Equal(ciclo == 0 ? Antigo : Novo, _pedidos[0].Host);
             Assert.Equal(Novo, Configuracao.Carregar(arquivo).EnderecoPS3.Host);
+            var guia = Path.Combine(_pasta.FullName, "destino", "XMB", "dev_flash-xmb", GuiasRestauracao.Nome);
+            Assert.Contains(Novo, File.ReadAllText(guia));
         }
     }
 
@@ -247,7 +250,8 @@ public sealed class LocalizadorPS3Tests : IDisposable
             Save => Texto($"<head>{head}</head><table id='files'><tr><td><a class='w' href='a.bin'>a</a></td></tr></table>"),
             Save + "a.bin" => Texto("save"),
             Trophy => Texto($"<head>{head}</head><table id='files'></table>"),
-            "/dev_hdd0/tmp/" => Texto("<table id='files'></table>"),
+            "/dev_hdd0/tmp/" or "/dev_hdd0/xmlhost/" or "/dev_flash/vsh/resource/explore/xmb/" =>
+                Texto("<table id='files'></table>"),
             WebMan => Texto("wm"),
             _ => throw new InvalidOperationException($"Rota inesperada {url}")
         };

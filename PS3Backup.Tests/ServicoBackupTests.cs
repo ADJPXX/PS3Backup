@@ -235,6 +235,7 @@ public sealed class ServicoBackupTests : IDisposable
             PastaRaiz = _pasta.FullName,
             Perfis = perfis ?? ["00000006"],
             TimeoutSegundos = 30,
+            IncluirXmbEXmlhost = false,
             ArquivosWebMan = [WebMan]
         };
         var resumo = new ResumoBackup();

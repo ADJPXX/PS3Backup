@@ -126,8 +126,8 @@ public class AgendadorBackupTests
             Assert.Equal(0, resultados[2].Falhas);
             Assert.Equal(0, resultados[2].Arquivos);
             Assert.Equal(1, resultados[2].Inalterados);
-            // Cada ciclo lê as três categorias duas vezes. Só o primeiro baixa o arquivo.
-            Assert.Equal(13, servidor.Pedidos);
+            // Duas passagens por savedata, trophy, tmp, xmlhost e xmb em cada ciclo.
+            Assert.Equal(21, servidor.Pedidos);
             Assert.Equal("wm", File.ReadAllText(Path.Combine(pasta.FullName, "WebMan", "wm_config.bin")));
         }
         finally

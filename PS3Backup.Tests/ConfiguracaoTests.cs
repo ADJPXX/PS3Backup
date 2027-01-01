@@ -25,8 +25,25 @@ public sealed class ConfiguracaoTests : IDisposable
         Assert.Equal("00000006", Assert.Single(config.Perfis));
         Assert.Equal(30, config.TimeoutSegundos);
         Assert.Equal(3, config.LimiteQuarentena);
+        Assert.True(config.IncluirXmbEXmlhost);
         Assert.Equal("/dev_hdd0/tmp/wm_config.bin", Assert.Single(config.ArquivosWebMan));
         Assert.Equal(Arquivo, Assert.Single(_pasta.GetFiles()).FullName);
+    }
+
+    [Fact]
+    public void JsonAnteriorIncluiPersonalizacaoPorPadraoEReservaODestinoDaPasta()
+    {
+        Configuracao.Carregar(Arquivo);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Arquivo))!.AsObject();
+        json.Remove("IncluirXmbEXmlhost");
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.True(Configuracao.Carregar(Arquivo).IncluirXmbEXmlhost);
+        json["ArquivosWebMan"]!.AsArray().Add("/dev_hdd0/outro/DEV_HDD0-XMLHOST");
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.Throws<InvalidDataException>(() => Configuracao.Carregar(Arquivo));
+        json["IncluirXmbEXmlhost"] = false;
+        File.WriteAllText(Arquivo, json.ToJsonString());
+        Assert.False(Configuracao.Carregar(Arquivo).IncluirXmbEXmlhost);
     }
 
     [Fact]

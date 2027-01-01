@@ -11,7 +11,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     private readonly HashSet<string> _pastasVisitadas = new(StringComparer.Ordinal);
     private readonly IndiceBackup _indice = new(config.PastaRaiz);
     private readonly ConferenciaBackup _conferencia = new();
-    private readonly List<(string Categoria, Uri Raiz, string Local)> _perfis = [];
+    private readonly List<(string Categoria, Uri Raiz, string Local)> _raizes = [];
     private readonly List<(Uri Pasta, Dictionary<Uri, ItemWebMan?> Arquivos)> _configuracoes = [];
     private bool _conferindo;
 
@@ -19,7 +19,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
     {
         _conferindo = false;
         _pastasVisitadas.Clear();
-        _perfis.Clear();
+        _raizes.Clear();
         _configuracoes.Clear();
         _conferencia.Limpar();
         if (_indice.TemRegistros)
@@ -75,6 +75,8 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         finally
         {
             cliente.RegistrarResumo();
+            if (!somenteSaves && config.IncluirXmbEXmlhost && !cancelamento.IsCancellationRequested)
+                GravarGuiasPersonalizacao(endereco);
             try
             {
                 _indice.Salvar();
@@ -115,7 +117,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 if (config.Perfis.Length > 1)
                     local = Path.Combine(local, perfil);
 
-                _perfis.Add((categoria, raiz, local));
+                _raizes.Add((categoria, raiz, local));
                 // Aproveita a listagem já recebida durante a verificação do console.
                 await BaixarPastaAsync(categoria, raiz, raiz, local, cancelamento,
                     raiz == conexao.Pasta ? conexao.Itens : null,
@@ -155,6 +157,29 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         await BaixarItensAsync("WebMan", new Uri(endereco, "/dev_hdd0/"), pastaWebMan, arquivos, cancelamento);
         if (!arquivos.Any(item => item.Nome.Equals(GuiasRestauracao.Nome, StringComparison.OrdinalIgnoreCase)))
             GravarGuia(pastaWebMan, () => GuiasRestauracao.WebMan(endereco, config.ArquivosWebMan));
+
+        if (config.IncluirXmbEXmlhost)
+        {
+            await BaixarPersonalizacaoAsync("WebMan", new Uri(endereco, PersonalizacaoXmb.Xmlhost),
+                PersonalizacaoXmb.PastaXmlhost, cancelamento);
+            await BaixarPersonalizacaoAsync("XMB", new Uri(endereco, PersonalizacaoXmb.Flash),
+                PersonalizacaoXmb.PastaFlash, cancelamento);
+        }
+    }
+
+    private async Task BaixarPersonalizacaoAsync(string categoria, Uri raiz, string pasta, CancellationToken token)
+    {
+        try
+        {
+            var grupo = PersonalizacaoXmb.PrepararPasta(config.PastaRaiz, categoria, pasta);
+            var local = Path.Combine(grupo, WebManParser.NomeLocal(raiz));
+            _raizes.Add((categoria, raiz, local));
+            await BaixarPastaAsync(categoria, raiz, raiz, local, token);
+        }
+        catch (Exception ex) when (FalhaDeItem(ex))
+        {
+            RegistrarErro(categoria, raiz, ex);
+        }
     }
 
     private async Task ConferirAlteracoesAsync(Uri endereco, CancellationToken token)
@@ -189,7 +214,7 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         }
 
         // Deixa os saves por último para incluir gravações feitas nas outras categorias.
-        foreach (var (categoria, raiz, local) in _perfis.OrderBy(p => p.Categoria == "Save"))
+        foreach (var (categoria, raiz, local) in _raizes.OrderBy(p => p.Categoria == "Save"))
         {
             token.ThrowIfCancellationRequested();
             var perfil = raiz.Segments[^2].TrimEnd('/');
@@ -354,7 +379,12 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                                           $"{resumo.Arquivos - baixados} arquivo(s) recebido(s)");
                     }
                     else
-                        await BaixarPastaAsync(categoria, raiz, item.Url, caminho, cancelamento, save: save);
+                    {
+                        // A conferência agrupa cada subárvore pela primeira pasta abaixo da raiz.
+                        var escopo = raiz.AbsolutePath is PersonalizacaoXmb.Xmlhost or PersonalizacaoXmb.Flash
+                            ? item.Url : raiz;
+                        await BaixarPastaAsync(categoria, escopo, item.Url, caminho, cancelamento, save: save);
+                    }
                     continue;
                 }
 
@@ -364,21 +394,28 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
                 {
                     resumo.RegistrarInalterado(item.Url);
                     Console.WriteLine($"[{resumo.Etapa}] [{categoria}] [INALTERADO] {item.Url.AbsolutePath}");
-                    continue;
                 }
-                if (save != null)
+                else if (save != null)
                 {
                     save.Planejar(item, caminho);
                     Console.WriteLine($"[{resumo.Etapa}] [Save] [PENDENTE] {item.Url.AbsolutePath} | Requer verificação.");
-                    continue;
                 }
-                Console.WriteLine($"[{categoria}] Baixando {caminho}");
-                var inicioCopia = _relogio.GetUtcNow().UtcDateTime;
-                var bytes = await cliente.BaixarArquivoAsync(item, caminho, cancelamento);
-                resumo.RegistrarDownload(item.Url, bytes);
-                Console.WriteLine($"[{resumo.Etapa}] [{categoria}] [COPIADO] {item.Url.AbsolutePath} | " +
-                                  $"{bytes:N0} bytes | Destino {caminho}");
-                await _indice.RegistrarAsync(item, caminho, inicioCopia, cancelamento);
+                else
+                {
+                    Console.WriteLine($"[{categoria}] Baixando {caminho}");
+                    var inicioCopia = _relogio.GetUtcNow().UtcDateTime;
+                    var bytes = await cliente.BaixarArquivoAsync(item, caminho, cancelamento);
+                    resumo.RegistrarDownload(item.Url, bytes);
+                    Console.WriteLine($"[{resumo.Etapa}] [{categoria}] [COPIADO] {item.Url.AbsolutePath} | " +
+                                      $"{bytes:N0} bytes | Destino {caminho}");
+                    await _indice.RegistrarAsync(item, caminho, inicioCopia, cancelamento);
+                }
+
+                if (raiz.AbsolutePath == PersonalizacaoXmb.Xmlhost && item.Url.AbsolutePath == PersonalizacaoXmb.Menu)
+                {
+                    var destino = PersonalizacaoXmb.PrepararPasta(config.PastaRaiz, "XMB", PersonalizacaoXmb.PastaXmlhost);
+                    await PersonalizacaoXmb.CopiarMenuAsync(caminho, destino, cancelamento);
+                }
             }
             catch (Exception ex) when (FalhaDeItem(ex))
             {
@@ -426,14 +463,31 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         }
     }
 
-    private void GravarGuia(string pasta, Func<string> gerar)
+    private void GravarGuiasPersonalizacao(Uri endereco)
+    {
+        // Uma cópia manual continua precisando de instruções mesmo se o PS3
+        // deixar de listar o arquivo. Confira os destinos locais após as duas passagens.
+        var flash = Path.Combine(config.PastaRaiz, "XMB", PersonalizacaoXmb.PastaFlash);
+        var menu = Path.Combine(config.PastaRaiz, "XMB", PersonalizacaoXmb.PastaXmlhost);
+        var webMan = Path.Combine(config.PastaRaiz, "WebMan", PersonalizacaoXmb.PastaXmlhost);
+        if (Directory.Exists(Path.Combine(flash, "xmb")))
+            GravarGuia(flash, () => GuiasRestauracao.Xmb(endereco), PersonalizacaoXmb.DestinoFlash);
+        if (File.Exists(Path.Combine(menu, "custom_menu.xml")))
+            GravarGuia(menu, () => GuiasRestauracao.MenuXmb(endereco), PersonalizacaoXmb.Menu);
+        if (Directory.Exists(Path.Combine(webMan, "xmlhost")))
+            GravarGuia(webMan, () => GuiasRestauracao.Xmlhost(endereco), PersonalizacaoXmb.Xmlhost);
+    }
+
+    private void GravarGuia(string pasta, Func<string> gerar, string? destinoRestauracao = null)
     {
         if (!Directory.Exists(pasta))
             return;
         try
         {
+            if (destinoRestauracao != null)
+                HistoricoSave.ExigirPastaNormal(Path.GetDirectoryName(pasta)!);
             HistoricoSave.ExigirPastaNormal(pasta);
-            GuiasRestauracao.Gravar(pasta, gerar());
+            GuiasRestauracao.Gravar(pasta, gerar(), destinoRestauracao);
         }
         catch (Exception ex) when (FalhaDeItem(ex))
         {

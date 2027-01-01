@@ -95,7 +95,8 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
         CancellationToken cancelamento, bool descoberta = false)
     {
         if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https") ||
-            !WebManParser.NoEscopo(new Uri(url, "/dev_hdd0/"), url))
+            !(WebManParser.NoEscopo(new Uri(url, "/dev_hdd0/"), url) ||
+              WebManParser.NoEscopo(new Uri(url, PersonalizacaoXmb.Flash), url)))
             throw new InvalidDataException("Requisição fora da área de arquivos do PS3.");
 
         int tentativas = descoberta ? 1 : 2;
@@ -251,6 +252,10 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                     throw new InvalidDataException($"O tamanho baixado ({bytes}) difere da listagem ({tamanho}).");
                 if (bytes == 0 && item.Url.AbsolutePath == "/dev_hdd0/tmp/wm_config.bin")
                     throw new InvalidDataException("O webMAN devolveu wm_config.bin vazio. Configuração descartada.");
+                if (bytes == 0 && (item.Url.AbsolutePath == PersonalizacaoXmb.Menu ||
+                    item.Url.AbsolutePath.StartsWith(PersonalizacaoXmb.Flash, StringComparison.Ordinal) &&
+                    caminho.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("O webMAN devolveu um XML da XMB vazio. Cópia descartada.");
                 if (bytes == 0 && new FileInfo(caminho) is { Exists: true, Length: > 0 })
                     throw new InvalidDataException("O webMAN devolveu um arquivo vazio. Cópia anterior preservada.");
             }

@@ -15,6 +15,7 @@ internal sealed class Configuracao
     public required string[] Perfis { get; init; }
     public required int TimeoutSegundos { get; init; }
     public int LimiteQuarentena { get; init; } = 3;
+    public bool IncluirXmbEXmlhost { get; init; } = true;
     public required string[] ArquivosWebMan { get; init; }
     public string Arquivo { get; private set; } = "";
 
@@ -64,6 +65,8 @@ internal sealed class Configuracao
         foreach (var rota in config.ArquivosWebMan)
         {
             var nome = WebManParser.NomeLocal(new Uri(config.EnderecoPS3, rota));
+            if (config.IncluirXmbEXmlhost && nome.Equals(PersonalizacaoXmb.PastaXmlhost, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"O nome {nome} está reservado para a pasta de backup do xmlhost.");
             if (!destinos.Add(nome))
                 throw new InvalidDataException($"Mais de uma rota em ArquivosWebMan usa o nome local {nome}.");
         }

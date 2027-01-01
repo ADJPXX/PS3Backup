@@ -11,6 +11,13 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
     private const string Trophy = "/dev_hdd0/home/" + Perfil + "/trophy/";
     private const string Tmp = "/dev_hdd0/tmp/";
     private const string Config = Tmp + "wm_config.bin";
+    private const string Flash = "/dev_flash/vsh/resource/explore/xmb/";
+    private const string Xmlhost = "/dev_hdd0/xmlhost/";
+    private const string Menu = Xmlhost + "custom_menu.xml";
+    private const string Plugin = Xmlhost + "game_plugin/";
+    private const string LocalFlash = "XMB/dev_flash-xmb/";
+    private const string LocalMenu = "XMB/dev_hdd0-xmlhost/";
+    private const string LocalXmlhost = "WebMan/dev_hdd0-xmlhost/";
     private const string Jogo = Save + "JOGO/";
     private const string Novo = Save + "NOVO/";
     private readonly DirectoryInfo _raiz = Directory.CreateTempSubdirectory("PS3BackupMudancas-");
@@ -318,6 +325,131 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         Assert.DoesNotContain(Save + "jogo/", _pedidos);
     }
 
+    [Fact]
+    public async Task PreservaEstruturaManualMigraGuiasEReparaMenuSemNovoDownload()
+    {
+        var marcadores = new Dictionary<string, string>
+        {
+            [LocalFlash] = "/dev_blind/vsh/resource/explore/xmb/",
+            [LocalMenu] = Menu,
+            [LocalXmlhost] = "/dev_hdd0/xmlhost"
+        };
+        foreach (var (pasta, destino) in marcadores)
+        {
+            Directory.CreateDirectory(Local(pasta));
+            File.WriteAllText(Local(pasta + "path.txt"), destino);
+        }
+        HttpContent? Responder(string rota) => rota switch
+        {
+            Flash => Lista(Arquivo("category_game.xml") + Arquivo("outro.xml") +
+                           Arquivo("../fora.xml") + Arquivo("/dev_blind/vsh/resource/explore/xmb/a.xml")),
+            Xmlhost => Lista(Arquivo("custom_menu.xml") + Pasta("game_plugin") + Arquivo("path.txt")),
+            Plugin => Lista(Arquivo("help.html") + Arquivo("pad.jpg") + Arquivo("common.js") + Arquivo("a.css")),
+            Plugin + "pad.jpg" => new ByteArrayContent([0xff, 0xd8, 0xff, 0xd9]),
+            Plugin + "help.html" => new StringContent("html", System.Text.Encoding.UTF8, "text/html"),
+            Flash + "category_game.xml" or Flash + "outro.xml" or Menu or Xmlhost + "path.txt" or
+                Plugin + "common.js" or Plugin + "a.css" => new StringContent("abcd"),
+            _ => null
+        };
+
+        var inicial = await ExecutarAsync(Responder, incluirXmb: true);
+        Assert.Equal((9, 36L, 0), (inicial.Arquivos, inicial.Bytes, inicial.Falhas));
+        Assert.Single(_pedidos, p => p == Menu);
+        Assert.Equal("abcd", File.ReadAllText(Local(LocalFlash + "xmb/outro.xml")));
+        Assert.Equal("abcd", File.ReadAllText(Local(LocalMenu + "custom_menu.xml")));
+        Assert.Equal("abcd", File.ReadAllText(Local(LocalXmlhost + "xmlhost/custom_menu.xml")));
+        Assert.Equal("abcd", File.ReadAllText(Local(LocalXmlhost + "xmlhost/path.txt")));
+        Assert.Equal("html", File.ReadAllText(Local(LocalXmlhost + "xmlhost/game_plugin/help.html")));
+        Assert.Equal(new byte[] { 0xff, 0xd8, 0xff, 0xd9 },
+            File.ReadAllBytes(Local(LocalXmlhost + "xmlhost/game_plugin/pad.jpg")));
+        foreach (var (pasta, destino) in marcadores)
+        {
+            Assert.False(File.Exists(Local(pasta + "path.txt")));
+            var guia = File.ReadAllText(Local(pasta + "COMO RESTAURAR.txt"));
+            Assert.StartsWith("PS3Backup | Guia de restauração | ", guia);
+            Assert.Contains(destino, guia);
+            Assert.Contains("FileZilla", guia);
+            Assert.Contains("WinSCP", guia);
+        }
+        Assert.Empty(Directory.GetFiles(Local(LocalXmlhost + "xmlhost"), GuiasRestauracao.Nome, SearchOption.AllDirectories));
+
+        File.WriteAllText(Local(LocalMenu + "custom_menu.xml"), "ruim");
+        var seguinte = await ExecutarAsync(Responder, incluirXmb: true);
+        Assert.Equal((0, 9, 0), (seguinte.Arquivos, seguinte.Inalterados, seguinte.Falhas));
+        Assert.All(_pedidos, p => Assert.EndsWith("/", p));
+        Assert.Equal("abcd", File.ReadAllText(Local(LocalMenu + "custom_menu.xml")));
+        Assert.Empty(_raiz.GetFiles("*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ReconfereMenuFlashERecursosProfundosSemRepetirListagens()
+    {
+        const string sub = Plugin + "img/";
+        HttpContent? Responder(string rota)
+        {
+            bool segunda = _pedidos.Count(p => p == Tmp) == 2;
+            int minuto = segunda ? 2 : 1;
+            return rota switch
+            {
+                Xmlhost => Lista(Arquivo("custom_menu.xml", minuto) + Pasta("game_plugin")),
+                Plugin => Lista(Pasta("img") + Arquivo("fixo.js")),
+                sub => Lista(Arquivo("a.gif", minuto)),
+                Flash => Lista(segunda ? Arquivo("novo.xml") : ""),
+                sub + "a.gif" or Menu or Flash + "novo.xml" or Plugin + "fixo.js" =>
+                    new StringContent(segunda ? "novo" : "bom!"),
+                _ => null
+            };
+        }
+        var resumo = await ExecutarAsync(Responder, incluirXmb: true);
+        Assert.Equal(0, resumo.Falhas);
+        foreach (var pasta in new[] { Flash, Xmlhost, Plugin, sub })
+            Assert.Equal(2, _pedidos.Count(p => p == pasta));
+        Assert.Single(_pedidos, p => p == Plugin + "fixo.js");
+        Assert.Equal("novo", File.ReadAllText(Local(LocalMenu + "custom_menu.xml")));
+        Assert.Equal("novo", File.ReadAllText(Local(LocalXmlhost + "xmlhost/custom_menu.xml")));
+        Assert.Equal("novo", File.ReadAllText(Local(LocalXmlhost + "xmlhost/game_plugin/img/a.gif")));
+        Assert.Equal("novo", File.ReadAllText(Local(LocalFlash + "xmb/novo.xml")));
+        Assert.Equal(Save, _pedidos.Last());
+    }
+
+    [Fact]
+    public async Task GeraGuiaDaCopiaManualMesmoQuandoOMenuSaiuDoConsole()
+    {
+        Directory.CreateDirectory(Local(LocalMenu));
+        File.WriteAllText(Local(LocalMenu + "custom_menu.xml"), "manual");
+        File.WriteAllText(Local(LocalMenu + "path.txt"), Menu);
+        var resumo = await ExecutarAsync(rota => rota is Xmlhost or Flash ? Lista("") : null, incluirXmb: true);
+        Assert.Equal(0, resumo.Falhas);
+        Assert.DoesNotContain(Menu, _pedidos);
+        Assert.Equal("manual", File.ReadAllText(Local(LocalMenu + "custom_menu.xml")));
+        Assert.Contains(Menu, File.ReadAllText(Local(LocalMenu + GuiasRestauracao.Nome)));
+        Assert.False(File.Exists(Local(LocalMenu + "path.txt")));
+    }
+
+    [Fact]
+    public async Task ErroNoMenuPreservaAsDuasCopiasEContinuaAFlash()
+    {
+        foreach (var pasta in new[] { LocalMenu, LocalXmlhost + "xmlhost/" })
+        {
+            Directory.CreateDirectory(Local(pasta));
+            File.WriteAllText(Local(pasta + "custom_menu.xml"), "bom!");
+        }
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Xmlhost => Lista(Arquivo("custom_menu.xml")),
+            Menu => new StringContent("x"),
+            Flash => Lista(Arquivo("category_network.xml")),
+            Flash + "category_network.xml" => new StringContent("novo"),
+            _ => null
+        }, incluirXmb: true);
+
+        Assert.Equal(1, resumo.Falhas);
+        Assert.Equal("bom!", File.ReadAllText(Local(LocalMenu + "custom_menu.xml")));
+        Assert.Equal("bom!", File.ReadAllText(Local(LocalXmlhost + "xmlhost/custom_menu.xml")));
+        Assert.Equal("novo", File.ReadAllText(Local(LocalFlash + "xmb/category_network.xml")));
+        Assert.Empty(_raiz.GetFiles("*.tmp", SearchOption.AllDirectories));
+    }
+
     private static string Sfo => Arquivo("PARAM.SFO", tamanho: SaveSimulado.Sfo().Length);
     private static string Pasta(string nome) => $"<tr><td><a class='d' href='{nome}/'>...</a></td></tr>";
     private static string Arquivo(string nome, int minuto = 1, int tamanho = 4) =>
@@ -331,7 +463,7 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
     }
 
     private async Task<ResumoBackup> ExecutarAsync(Func<string, HttpContent?> resposta, bool somenteSaves = false,
-        TimeProvider? relogio = null)
+        TimeProvider? relogio = null, bool incluirXmb = false)
     {
         _pedidos.Clear();
         using var http = new HttpClient(new Simulador(rota =>
@@ -352,6 +484,7 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
             PastaRaiz = _raiz.FullName,
             Perfis = [Perfil],
             TimeoutSegundos = 10,
+            IncluirXmbEXmlhost = incluirXmb,
             ArquivosWebMan = [Config]
         };
         var resumo = new ResumoBackup();

@@ -422,6 +422,7 @@ public sealed class IncrementalTests : IDisposable
             PastaRaiz = _pasta.FullName,
             Perfis = ["00000006"],
             TimeoutSegundos = 10,
+            IncluirXmbEXmlhost = false,
             ArquivosWebMan = [Config]
         };
         var resumo = new ResumoBackup();

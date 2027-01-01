@@ -78,6 +78,11 @@ public sealed class ClienteWebManTests : IDisposable
     [InlineData("http://ps3/dev_hdd0/tmp/delete.ps3")]
     [InlineData("http://ps3/dev_hdd0/tmp/a?rota=/restart.ps3")]
     [InlineData("http://ps3/dev_hdd0/tmp/%2563opy.ps3")]
+    [InlineData("http://ps3/dev_blind/vsh/resource/explore/xmb/category_game.xml")]
+    [InlineData("http://ps3/dev_flash/vsh/resource/explore/")]
+    [InlineData("http://ps3/dev_flash/vsh/resource/explore/xmb2/a.xml")]
+    [InlineData("http://ps3/dev_flash/vsh/resource/explore/xmb/%2563opy.ps3")]
+    [InlineData("http://ps3/dev_flash/vsh/resource/explore/xmb/teste.xml?x=1")]
     public async Task BloqueiaAntesDeEncaminharAoHttpClient(string url)
     {
         var servidor = new Simulador(() => throw new InvalidOperationException());

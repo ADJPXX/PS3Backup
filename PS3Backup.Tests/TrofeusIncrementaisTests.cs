@@ -179,6 +179,7 @@ public sealed class TrofeusIncrementaisTests : IDisposable
             PastaRaiz = _raiz.FullName,
             Perfis = perfis ?? [Perfil],
             TimeoutSegundos = 10,
+            IncluirXmbEXmlhost = false,
             ArquivosWebMan = [Config]
         };
 

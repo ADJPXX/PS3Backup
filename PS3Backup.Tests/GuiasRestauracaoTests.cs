@@ -50,6 +50,31 @@ public sealed class GuiasRestauracaoTests : IDisposable
     }
 
     [Fact]
+    public void PreservaMarcadorQuandoHaNotasPessoaisOuGuiaParticular()
+    {
+        var marcador = Path.Combine(_pasta.FullName, "path.txt");
+        var destino = PersonalizacaoXmb.Menu;
+        var guia = GuiasRestauracao.MenuXmb(Endereco);
+        File.WriteAllText(marcador, destino);
+        File.WriteAllText(Arquivo, "Guia particular");
+        GuiasRestauracao.Gravar(_pasta.FullName, guia, destino);
+        Assert.Equal(destino, File.ReadAllText(marcador));
+        Assert.Equal("Guia particular", File.ReadAllText(Arquivo));
+
+        File.Delete(Arquivo);
+        var notas = destino + "\nMinhas anotações";
+        File.WriteAllText(marcador, notas);
+        GuiasRestauracao.Gravar(_pasta.FullName, guia, destino);
+        Assert.Equal(notas, File.ReadAllText(marcador));
+        Assert.Equal(guia, File.ReadAllText(Arquivo));
+
+        // Retoma uma conversão interrompida após publicar o guia.
+        File.WriteAllText(marcador, destino);
+        GuiasRestauracao.Gravar(_pasta.FullName, guia, destino);
+        Assert.False(File.Exists(marcador));
+    }
+
+    [Fact]
     public void PreservaTextoParticularComMesmoNome()
     {
         File.WriteAllText(Arquivo, "Minhas anotações");
