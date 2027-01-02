@@ -11,6 +11,7 @@ internal sealed class HistoricoSave
     private const string Formato = "dd_MM_yyyy - HH_mm_ss";
     private const string FormatoAntigo = "yyyy-MM-dd_HH-mm-ss-fff";
     private const string Controle = ".versoes.json";
+    private static readonly JsonSerializerOptions Leitura = new() { AllowDuplicateProperties = false };
     internal const string SufixoMigracao = ".migracao-ps3backup";
     private sealed record Registro(string Perfil, string Jogo, List<string> Pastas, string? Grupo = null,
         Dictionary<string, string>? NovasDatas = null, bool Publicando = false);
@@ -22,7 +23,7 @@ internal sealed class HistoricoSave
     private readonly int _limite;
     private readonly List<string> _versoes;
     private readonly bool _legado;
-    private bool _datasPendentes;
+    private Dictionary<string, string>? _datasPendentes;
     private bool _publicando;
     private string? _controleLido;
     public string Atual => _versoes.Count == 0 ? _pasta : Path.Combine(_pasta, _versoes[^1]);
@@ -81,17 +82,34 @@ internal sealed class HistoricoSave
             throw new InvalidDataException($"Histórico sem {Controle} em {pasta}. Cópias preservadas.");
         if (grupo != null)
         {
-            if (Directory.EnumerateFileSystemEntries(pasta).Any())
+            if (ItensDaPasta(pasta).Any())
                 throw new InvalidDataException($"Pasta sem controle do PS3Backup em {pasta}. Conteúdo preservado.");
             return;
         }
 
         // A primeira versão de um jogo pode ter ido direto para a quarentena.
-        _legado = Directory.EnumerateFileSystemEntries(pasta).Any(c =>
+        _legado = ItensDaPasta(pasta).Any(c =>
             Path.GetFileName(c) is not (Quarentena or Protegido) && !GuiasRestauracao.EhGuiaDeSave(c));
         if (_legado && (Directory.Exists(Path.Combine(pasta, Quarentena)) ||
                         Directory.Exists(Path.Combine(pasta, Protegido))))
             throw new InvalidDataException($"Não foi possível identificar o histórico em {pasta}. Cópias preservadas.");
+    }
+
+    // Uma queda antes da primeira troca do JSON pode deixar apenas o temporário.
+    // Ignore exclusivamente o formato criado por Gravar, sem apagar arquivos avulsos.
+    private static IEnumerable<string> ItensDaPasta(string pasta)
+    {
+        const string prefixo = Controle + ".";
+        foreach (var caminho in Directory.EnumerateFileSystemEntries(pasta))
+        {
+            var nome = Path.GetFileName(caminho);
+            if (nome.Length == prefixo.Length + 32 + 4 && nome.StartsWith(prefixo, StringComparison.Ordinal) &&
+                nome.EndsWith(".tmp", StringComparison.Ordinal) &&
+                Guid.TryParseExact(nome.AsSpan(prefixo.Length, 32), "N", out _) &&
+                (File.GetAttributes(caminho) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                continue;
+            yield return caminho;
+        }
     }
 
     private static bool LerData(string nome, string formato, out DateTime data) =>
@@ -136,7 +154,7 @@ internal sealed class HistoricoSave
         try
         {
             _controleLido = LerControle(arquivo);
-            var registro = JsonSerializer.Deserialize<Registro>(_controleLido);
+            var registro = JsonSerializer.Deserialize<Registro>(_controleLido, Leitura);
             if (registro == null || registro.Perfil != _perfil || registro.Jogo != _jogo || registro.Grupo != _grupo
                 || registro.Pastas is not { Count: > 0 } pastas || pastas.Any(nome => !NomeValido(nome))
                 || pastas.Distinct().Count() != pastas.Count)
@@ -163,7 +181,7 @@ internal sealed class HistoricoSave
                     if (destino)
                         pastas[indice] = novo;
                 }
-                _datasPendentes = true;
+                _datasPendentes = plano;
             }
             return pastas;
         }
@@ -238,6 +256,10 @@ internal sealed class HistoricoSave
 
     private Dictionary<string, string> PlanejarDatas(Dictionary<string, string>? originais = null)
     {
+        // A cópia protegida já pode ter adotado o nome escolhido antes da interrupção.
+        // Não recalcule os segundos reservados mesmo que outro nome tenha ficado livre.
+        if (_datasPendentes != null)
+            return _datasPendentes;
         var plano = new Dictionary<string, string>();
         var reservados = new HashSet<string>();
         foreach (var antigo in _versoes)
@@ -253,27 +275,26 @@ internal sealed class HistoricoSave
 
     private void ConverterDatas(Dictionary<string, string> plano)
     {
-        if (plano.Count == 0 && !_datasPendentes)
+        if (plano.Count == 0)
             return;
 
         ExigirPastaNormal(_pasta);
-        if (plano.Count != 0)
-        {
-            // Persiste o plano antes da primeira renomeação. A ordem do registro,
-            // não a ordem alfabética dos nomes, determina a rotação.
+        // O plano original permanece válido enquanto parte das versões já está renomeada.
+        if (_datasPendentes == null)
             Gravar(_pasta, _versoes, plano);
-            for (int i = 0; i < _versoes.Count; i++)
-            {
-                if (!plano.TryGetValue(_versoes[i], out var novo))
-                    continue;
-                var origem = Path.Combine(_pasta, _versoes[i]);
-                ExigirPastaNormal(origem);
-                Directory.Move(origem, Path.Combine(_pasta, novo));
-                _versoes[i] = novo;
-            }
+        else
+            ConferirControle();
+        for (int i = 0; i < _versoes.Count; i++)
+        {
+            if (!plano.TryGetValue(_versoes[i], out var novo))
+                continue;
+            var origem = Path.Combine(_pasta, _versoes[i]);
+            ExigirPastaNormal(origem);
+            Directory.Move(origem, Path.Combine(_pasta, novo));
+            _versoes[i] = novo;
         }
         Gravar(_pasta, _versoes);
-        _datasPendentes = false;
+        _datasPendentes = null;
     }
 
     public void MigrarSeNecessario()
@@ -295,7 +316,7 @@ internal sealed class HistoricoSave
         {
             ExigirPastaNormal(migracao);
             // Se o processo parou antes da primeira renomeação, o original continua intacto.
-            var arquivos = Directory.GetFileSystemEntries(migracao);
+            var arquivos = ItensDaPasta(migracao).ToArray();
             if (arquivos.Length != 0)
             {
                 if (arquivos.Length != 1 || Path.GetFileName(arquivos[0]) != Controle ||

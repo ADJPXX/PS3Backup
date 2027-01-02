@@ -19,8 +19,16 @@ internal sealed class RitmoListagens(int intervaloNormalMs)
 
     public void RegistrarResposta(TimeSpan duracao, bool conexaoInicial = false)
     {
-        if (!_incremental || _normal == TimeSpan.Zero)
+        if (_normal == TimeSpan.Zero)
             return;
+        if (!_incremental)
+        {
+            // A primeira cópia e os ciclos que já baixaram arquivos também
+            // precisam respeitar a pausa de segurança diante de lentidão.
+            if (duracao >= TimeSpan.FromMilliseconds(500))
+                Recuar();
+            return;
+        }
 
         // A primeira consulta inclui a abertura da conexão. Só as próximas
         // listagens já previstas podem confirmar que o atraso foi isolado.

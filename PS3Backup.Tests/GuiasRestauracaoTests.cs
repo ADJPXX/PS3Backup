@@ -27,6 +27,27 @@ public sealed class GuiasRestauracaoTests : IDisposable
     }
 
     [Fact]
+    public void IgnoraGuiaDeTrofeusSemIdDePerfil()
+    {
+        const string guia = "PS3Backup | Guia de restauração | Trophy\n\n\nTrophy\\  ->  /dev_hdd0/home/trophy/";
+        File.WriteAllText(Arquivo, guia);
+        Assert.Null(GuiasRestauracao.PerfilTrofeusAnterior(_pasta.FullName));
+    }
+
+    [Fact]
+    public void ReorganizacaoLocalMantemDestinoOriginalMesmoComNomeSanitizado()
+    {
+        var local = _pasta.CreateSubdirectory("MEUJOGO").FullName;
+        var url = new Uri(Endereco, "/dev_hdd0/home/00000006/savedata/MEU%3AJOGO/");
+        GuiasRestauracao.Gravar(local, GuiasRestauracao.Save(url, "00000006"));
+        var novo = new Uri("http://192.168.18.110");
+        var texto = GuiasRestauracao.SaveLocal(novo, "00000006", local);
+        Assert.Contains("/dev_hdd0/home/00000006/savedata/MEU:JOGO/", texto);
+        Assert.Contains(novo.Host, texto);
+        Assert.DoesNotContain(Endereco.Host, texto);
+    }
+
+    [Fact]
     public void ListaTodosOsArquivosDoWebManComDestinoExato()
     {
         var texto = GuiasRestauracao.WebMan(Endereco, ["/dev_hdd0/tmp/wm_config.bin", "/dev_hdd0/xmlhost/meu%20arquivo.xml"]);

@@ -28,9 +28,18 @@ internal sealed class ConferenciaBackup
 
     public List<ItemWebMan>? Reutilizar(Uri url) => _recentes.Remove(url, out var itens) ? itens : null;
 
-    public static bool MesmaListagem(List<ItemWebMan> antes, IEnumerable<ItemWebMan> depois) =>
-        antes.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)
-            .SequenceEqual(depois.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal));
+    public static bool MesmaListagem(List<ItemWebMan> antes, IEnumerable<ItemWebMan> depois)
+    {
+        // A ordem costuma ser estável. Evita ordenar e materializar duas cópias
+        // de cada pasta quando o webMAN devolve a mesma sequência.
+        if (depois.TryGetNonEnumeratedCount(out var quantidade) && quantidade != antes.Count)
+            return false;
+        var atuais = depois as List<ItemWebMan> ?? depois.ToList();
+        if (antes.SequenceEqual(atuais))
+            return true;
+        return antes.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal)
+            .SequenceEqual(atuais.OrderBy(i => i.Url.AbsoluteUri, StringComparer.Ordinal));
+    }
 
     public static void RegistrarDiferencas(List<ItemWebMan> antes, List<ItemWebMan> depois, string etapa)
     {

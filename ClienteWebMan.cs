@@ -134,6 +134,13 @@ internal sealed class ClienteWebMan(HttpClient http, TimeSpan timeout, int inter
                 if (descoberta)
                     limite.CancelAfter(timeout);
 
+                // O cliente pede o conteúdo completo, sem compressão. Não publique
+                // um fragmento ou um corpo ainda codificado mesmo com status 200.
+                var cabecalhos = resposta.Content.Headers;
+                if (cabecalhos.Contains("Content-Range") ||
+                    cabecalhos.ContentEncoding.Any(c => !c.Equals("identity", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("O webMAN retornou conteúdo parcial ou com codificação inesperada.");
+
                 var resultado = await ler(resposta.Content, limite.Token);
                 if (listagem)
                 {

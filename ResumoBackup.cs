@@ -6,8 +6,7 @@ internal sealed record ResultadoSave(SituacaoSave Situacao, string Motivo, strin
 
 internal sealed class ResumoBackup
 {
-    private sealed record Destaque(DateTime Hora, string Etapa, string Situacao, string Item, string Motivo,
-        string? Alerta = null, bool AlertaDeSave = false);
+    private sealed record Destaque(DateTime Hora, string Etapa, string Situacao, string Item, string Motivo);
 
     private readonly List<Destaque> _destaques = [];
     public EstadoMonitoramento Monitoramento { get; set; } = EstadoMonitoramento.Indisponivel;
@@ -70,11 +69,7 @@ internal sealed class ResumoBackup
         if (situacao is SituacaoSave.Quarentena or SituacaoSave.JaIsolado)
             detalhe += " | Consulte DIAGNOSTICO.txt";
         if (situacao is not (SituacaoSave.Inalterado or SituacaoSave.Vazio))
-        {
-            bool alertar = situacao is SituacaoSave.Quarentena or SituacaoSave.Rejeitado;
-            _destaques.Add(new(DateTime.Now, Etapa, status, item, detalhe,
-                alertar ? resultado.Motivo : null, alertar));
-        }
+            _destaques.Add(new(DateTime.Now, Etapa, status, item, detalhe));
 
         var saida = situacao == SituacaoSave.Rejeitado ? Console.Error : Console.Out;
         saida.WriteLine($"[{Etapa}] [Save] [{status}] {item} | {detalhe}");
@@ -94,38 +89,18 @@ internal sealed class ResumoBackup
         Falhas++;
         var situacao = aviso ? "AVISO" : "FALHA";
         var origem = item == null ? contexto : $"{contexto} | {item}";
-        _destaques.Add(new(DateTime.Now, Etapa, situacao, origem, mensagem, item != null && !aviso ? mensagem : null));
+        _destaques.Add(new(DateTime.Now, Etapa, situacao, origem, mensagem));
         Console.Error.WriteLine($"[{Etapa}] [{situacao}] [{origem}] {mensagem}");
     }
 
-    public void ExibirDestaques()
+    public void ExibirDestaques(TextWriter? saida = null)
     {
         if (_destaques.Count == 0)
             return;
 
-        Console.WriteLine("[DESTAQUES] Eventos do ciclo por ordem de ocorrência");
+        saida ??= Console.Out;
+        saida.WriteLine("[DESTAQUES] Eventos do ciclo por ordem de ocorrência");
         foreach (var evento in _destaques)
-            Console.WriteLine($"  Ocorrência às {evento.Hora:HH:mm:ss.fff} [{evento.Etapa}] [{evento.Situacao}] {evento.Item} | {evento.Motivo}");
-    }
-
-    public (string Titulo, string Texto)? CriarAviso(bool comRegistro)
-    {
-        // Não avisa a cada ciclo offline, nem repete avisos de quarentenas conhecidas.
-        var avisos = _destaques.Where(d => d.Alerta != null).ToList();
-        if (avisos.Count == 0)
-            return null;
-
-        var principal = avisos.FirstOrDefault(d => d.AlertaDeSave) ?? avisos[0];
-        var titulo = $"PS3Backup | {principal.Situacao} às {principal.Hora:HH:mm:ss}";
-        var rodape = avisos.Count > 1 ? $"Mais {avisos.Count - 1} ocorrência(s). " : "";
-        rodape += comRegistro ? "Clique para abrir o registro." : "Registro indisponível.";
-        var item = principal.Item.ReplaceLineEndings(" ");
-        if (item.Length > 100)
-            item = "…" + item[^99..];
-        var texto = $"{item} | {principal.Etapa}\n{principal.Alerta!.ReplaceLineEndings(" ")}";
-        int limite = 250 - rodape.Length;
-        if (texto.Length > limite)
-            texto = texto[..(limite - 1)] + "…";
-        return (titulo, $"{texto}\n{rodape}");
+            saida.WriteLine($"  Ocorrência às {evento.Hora:HH:mm:ss.fff} [{evento.Etapa}] [{evento.Situacao}] {evento.Item} | {evento.Motivo}");
     }
 }

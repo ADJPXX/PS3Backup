@@ -70,11 +70,25 @@ public sealed class OrganizadorTrofeusTests : IDisposable
         organizador.OrganizarExistentes(resumo, default);
         var provisoria = Path.Combine(_raiz.FullName, $"Sem título ({Id})");
         Assert.Equal(Path.Combine(provisoria, Id), organizador.Localizar(Id));
+        Assert.True(File.Exists(Path.Combine(provisoria, GuiasRestauracao.Nome)));
         File.WriteAllBytes(Path.Combine(provisoria, Id, "TROPCONF.SFM"), original);
         organizador.OrganizarExistentes(resumo, default);
         Assert.False(Directory.Exists(provisoria));
         Assert.Equal(Path.Combine(_raiz.FullName, "Gran Turismo 6", Id), organizador.Localizar(Id));
         Assert.Equal(0, resumo.Falhas);
+    }
+
+    [Theory]
+    [InlineData("{\"Perfil\":\"00000007\"}")]
+    [InlineData("{\"Perfil\":\"00000007\",\"Perfil\":\"00000006\"}")]
+    public void RecusaTrocaDePerfilEntreAConsultaEACopia(string externo)
+    {
+        OrganizadorTrofeus.VincularPerfil(_raiz.FullName, "00000006");
+        OrganizadorTrofeus.ConferirPerfil(_raiz.FullName, ["00000006"]);
+        var controle = Path.Combine(_raiz.FullName, ".perfil.json");
+        File.WriteAllText(controle, externo);
+        Assert.Throws<InvalidDataException>(() => OrganizadorTrofeus.VincularPerfil(_raiz.FullName, "00000006"));
+        Assert.Equal(externo, File.ReadAllText(controle));
     }
 
     [Fact]

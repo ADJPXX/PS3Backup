@@ -85,6 +85,18 @@ public sealed class ConfiguracaoTests : IDisposable
     }
 
     [Fact]
+    public void NaoAlteraJsonComChavesDuplicadasInseridasDuranteADescoberta()
+    {
+        var config = Configuracao.Carregar(Arquivo);
+        var texto = File.ReadAllText(Arquivo).TrimEnd()[..^1] + ",\"Extras\":{\"A\":1,\"A\":2}}";
+        File.WriteAllText(Arquivo, texto);
+
+        Assert.Throws<JsonException>(() => config.SalvarEndereco(new Uri("http://192.168.18.108")));
+        Assert.Equal(texto, File.ReadAllText(Arquivo));
+        Assert.Empty(_pasta.GetFiles("*.tmp"));
+    }
+
+    [Fact]
     public void PreservaEnderecoDetectadoNoJsonGeradoAoCarregarNovamente()
     {
         var detectado = new Uri("http://192.168.18.108");

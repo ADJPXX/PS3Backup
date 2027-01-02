@@ -59,7 +59,7 @@ internal static class ValidadorSave
     internal static bool LerSfo(string caminho, out string? titulo)
     {
         titulo = null;
-        if (!File.Exists(caminho))
+        if (!File.Exists(caminho) || File.GetAttributes(caminho).HasFlag(FileAttributes.ReparsePoint))
             return false;
 
         using var arquivo = File.OpenRead(caminho);
@@ -151,11 +151,11 @@ internal static class ValidadorSave
 
     private static bool ZerosAnormais(string caminho, FileInfo? anterior, byte[] buffer, CancellationToken token)
     {
+        if (anterior is not { Length: > 0 })
+            return ZerosSemHistorico(caminho, buffer, token);
+
         var atual = MedirZeros(caminho, buffer, token);
         // Jogos podem reservar espaço no fim do arquivo e manter pequenos campos zerados.
-        if (anterior is not { Length: > 0 })
-            return (atual.Total == atual.Tamanho && atual.Tamanho >= 128) ||
-                   (atual.Tamanho >= 65536 && atual.Total >= atual.Tamanho * 0.999);
         var quaseZerado = atual.Tamanho >= 4096 && atual.Total >= atual.Tamanho * 0.99;
         var trechoLongo = atual.Maior >= 65536 && atual.Maior >= atual.Tamanho / 2;
         if (atual.Total != atual.Tamanho && !quaseZerado && !trechoLongo)
@@ -165,6 +165,27 @@ internal static class ValidadorSave
         return (atual.Total == atual.Tamanho && antes.Total != antes.Tamanho) ||
                atual.Total / (double)atual.Tamanho - antes.Total / (double)antes.Tamanho >= 0.25 ||
                atual.Maior - antes.Maior >= 65536;
+    }
+
+    private static bool ZerosSemHistorico(string caminho, byte[] buffer, CancellationToken token)
+    {
+        using var arquivo = File.OpenRead(caminho);
+        var tamanho = arquivo.Length;
+        if (tamanho < 128)
+            return false;
+
+        // Abaixo de 64 KiB, só arquivos totalmente zerados são suspeitos.
+        // A partir disso, interrompa assim que 99,9% de zeros já forem impossíveis.
+        long tolerancia = tamanho < 65536 ? 0 : tamanho / 1000;
+        int lidos;
+        while ((lidos = arquivo.Read(buffer)) > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            tolerancia -= lidos - buffer.AsSpan(0, lidos).Count((byte)0);
+            if (tolerancia < 0)
+                return false;
+        }
+        return true;
     }
 
     private static (long Tamanho, long Total, long Maior) MedirZeros(

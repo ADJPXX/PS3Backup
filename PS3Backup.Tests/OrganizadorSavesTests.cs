@@ -113,6 +113,30 @@ public sealed class OrganizadorSavesTests : IDisposable
             organizador.Localizar("BCJS37016-GAME6"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DescobreTituloSemLevarNotasParticularesDaPastaProvisoria(bool comNotas)
+    {
+        const string id = "BCJS37016-GAME6";
+        var provisoria = Path.Combine(Save, "BCJS37016");
+        CriarHistorico(provisoria, id, "Gran Turismo®6");
+        GuiasRestauracao.Gravar(provisoria, GuiasRestauracao.Jogo());
+        if (comNotas)
+            File.WriteAllText(Path.Combine(provisoria, "notas.txt"), "manter");
+        var organizador = new OrganizadorSaves(Save, Perfil, 3);
+        var resumo = new ResumoBackup();
+        organizador.OrganizarExistentes(resumo, default, new Uri("http://ps3"));
+        Assert.Equal(0, resumo.Falhas);
+        var titulo = Path.Combine(Save, "Gran Turismo 6");
+        Assert.Equal(Path.Combine(titulo, id), organizador.Localizar(id));
+        Assert.True(File.Exists(Path.Combine(titulo, GuiasRestauracao.Nome)));
+        Assert.False(File.Exists(Path.Combine(titulo, "notas.txt")));
+        Assert.Equal(comNotas, Directory.Exists(provisoria));
+        if (comNotas)
+            Assert.Equal("manter", File.ReadAllText(Path.Combine(provisoria, "notas.txt")));
+    }
+
     [Fact]
     public void SemTituloUsaCodigoEConservaPastasParticulares()
     {

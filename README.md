@@ -8,7 +8,9 @@ Coloque `PS3Backup.exe` em uma pasta com permissão de escrita e abra o arquivo.
 
 Clique com o botão direito no ícone para consultar o resultado e o horário da próxima verificação, fazer backup agora, abrir a configuração ou o registro e sair. **Sair** cancela o trabalho em andamento e encerra o monitoramento.
 
-O registro `PS3Backup.log` fica ao lado do executável. O limite é de 100 MiB (104.857.600 bytes). Se a próxima mensagem fizer o arquivo atingir ou ultrapassar o limite, o programa substitui o log por um novo de mesmo nome e grava nele essa mensagem, inclusive durante uma cópia. Se o arquivo já estiver cheio ao abrir, também é recriado. O programa não gera mais `PS3Backup.log.1`. Se a gravação do registro falhar, a bandeja indica que ele está indisponível e o backup continua enquanto o destino aceitar gravações.
+O aplicativo mantém um único registro, `PS3Backup.log`, ao lado do executável. Quando a próxima mensagem atingir ou ultrapassar 100 MiB (104.857.600 bytes), o programa substitui o registro por um novo de mesmo nome e grava nele essa mensagem. A troca também ocorre se o arquivo já estiver cheio na abertura.
+
+Depois de abrir o registro principal, o programa remove a cópia `PS3Backup.log.1` deixada por versões anteriores. Se ela estiver bloqueada, a gravação continua e o programa tenta removê-la na próxima abertura do registro. Se o registro principal ficar indisponível, o menu da bandeja indica a falha e o backup continua enquanto o destino aceitar gravações.
 
 **Abrir pasta raiz dos backups** abre a pasta configurada em `PastaRaiz`, onde ficam `Save`, `Trophy`, `WebMan` e `XMB`.
 
@@ -26,15 +28,15 @@ Durante a pausa, **Fazer backup agora** antecipa a próxima leitura. A proteçã
 
 ## Como localizar o resultado de cada pasta
 
-Escolha **Abrir registro** na bandeja ou clique no alerta do Windows. O arquivo `PS3Backup.log` registra a data e a hora local de cada ação com milissegundos, na bandeja, em `--uma-vez` e nos comandos de organização local. As linhas de sucesso também recebem horário. Para ver o último ciclo, vá ao fim do arquivo e procure por `[INÍCIO]` ou pelo identificador da pasta, como `BCJS37016-GAME6`.
+Escolha **Abrir registro** no menu da bandeja. O arquivo `PS3Backup.log` registra a data e a hora local de cada ação com milissegundos, na bandeja, em `--uma-vez` e nos comandos de organização local. As linhas de sucesso também recebem horário. Para ver o último ciclo, vá ao fim do arquivo e procure por `[INÍCIO]` ou pelo identificador da pasta, como `BCJS37016-GAME6`.
 
 - `[Inicial]` identifica a primeira passagem e `[Conferência]` identifica a segunda. O registro mostra cada pasta e cada arquivo conferido, inclusive os inalterados. Uma listagem sem mudanças na segunda passagem confirma os metadados da pasta.
 - `[RECEBIDO]` indica um componente do save ainda em validação. `[CÓPIA PRESERVADA]` mostra o jogo, o identificador, o perfil, os arquivos recebidos e reutilizados e o caminho da versão publicada. `[ROTAÇÃO]` indica a versão antiga removida.
-- `[NOVA QUARENTENA]` informa os motivos e o destino da cópia suspeita. `[JÁ EM QUARENTENA]` indica uma cópia já conhecida, sem um novo alerta. O relatório completo fica em `DIAGNOSTICO.txt` na pasta datada da quarentena.
+- `[NOVA QUARENTENA]` informa os motivos e o destino da cópia suspeita. `[JÁ EM QUARENTENA]` indica uma cópia já conhecida. O relatório completo fica em `DIAGNOSTICO.txt` na pasta datada da quarentena.
 - `[REJEITADA]` indica por que a atualização não entrou no histórico. Por exemplo, o jogo pode ter voltado a gravar durante o download. Esse evento, por si só, não comprova corrupção. `[FALHA]` e `[AVISO]` identificam outros problemas.
 - `[DESTAQUES]` reúne as ocorrências importantes antes do resumo, com o horário original de cada evento. Uma versão pode ser preservada e outra atualização do mesmo save ser rejeitada minutos depois. Os dois resultados aparecem na ordem em que aconteceram. O resumo separa rejeições das demais falhas.
 
-O alerta mostra o horário, a pasta, a etapa e o motivo da ocorrência principal. Se houver mais ocorrências no ciclo, ele informa quantas restam. O programa evita alertas repetidos por indisponibilidade do console ou por uma quarentena já conhecida.
+O monitoramento funciona sem enviar notificações automáticas do Windows. Consulte o resumo no menu da bandeja e os detalhes de cada ocorrência no registro.
 
 ## Histórico dos saves
 
@@ -73,6 +75,8 @@ Troféus, XMB e webMAN mantêm uma única versão incremental por arquivo.
 
 Cada save pode ter uma cópia protegida além das três versões automáticas. Só uma nova proteção manual confirmada pode substituir a anterior. A versão antiga permanece se a cópia ou a validação falhar. Para restaurar, use o conteúdo da pasta datada dentro de `Protegido` e siga o guia do save.
 
+Antes de pedir a confirmação, o programa registra o tamanho, a data e o SHA-256 dos arquivos selecionados. Se a seleção mudar ou se o conteúdo copiado divergir, a proteção anterior permanece intacta. Essa conferência é local.
+
 ## Validação e quarentena
 
 O programa usa quatro verificações antes de atualizar o histórico.
@@ -82,7 +86,7 @@ O programa usa quatro verificações antes de atualizar o histórico.
 3. **Estabilidade.** Quando precisa baixar arquivos, espera três segundos e confere as listagens do jogo antes da transferência. Repete a conferência após o download, inclusive quando os bytes recebidos coincidem com os da versão anterior. Reúne a cópia completa em uma pasta temporária e confere novamente o conteúdo dos componentes reutilizados do disco. Os pedidos ao console são sequenciais.
 4. **Destino.** Publica uma versão aprovada antes de remover a mais antiga. Se só a data mudou, mantém o histórico. Um download incompleto, um componente desaparecido, um arquivo que ficou vazio, uma listagem instável ou um `PARAM.SFO` inválido impedem a atualização. O programa registra a falha e tenta de novo no próximo ciclo.
 
-Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\<save>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. A bandeja avisa quando há uma nova quarentena ou rejeição. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
+Uma cópia completa com sinais suspeitos fica em `Save\<jogo>\<save>\Quarentena\<data>\Dados\`. Consulte o arquivo `DIAGNOSTICO.txt` ao lado de `Dados`. O registro identifica as quarentenas e rejeições por jogo e perfil. O modo `--uma-vez` retorna código 1 se houver falha ou cópia em quarentena.
 
 O limite padrão é de três cópias suspeitas por save. Para mudar, defina `"LimiteQuarentena": 5` no JSON, por exemplo. São aceitos valores de 1 a 100. O limite é aplicado na entrada de uma nova cópia suspeita e nunca atinge o histórico normal ou a cópia protegida. Com metadados confiáveis, o programa reconhece a última quarentena sem repetir o download. Sem eles, confere os bytes e evita duplicar a mesma versão.
 
@@ -152,11 +156,13 @@ O webMAN pode mostrar datas apenas até o minuto. Se o horário exibido coincidi
 
 O backup mantém os arquivos locais que deixaram de existir no console. Se houver falhas, execute novamente para retomar a partir das cópias concluídas. A substituição de um arquivo só ocorre após o download completo. Se dois itens da mesma listagem gerarem o mesmo nome no Windows, o programa registra o conflito e preserva os arquivos locais. O programa também recusa um `wm_config.bin` vazio.
 
+O programa verifica se o índice foi criado ou alterado por outro processo durante a cópia. Se houver conflito, preserva a edição encontrada, registra a falha e recarrega o índice no próximo ciclo. Um índice com chaves duplicadas precisa ser reconstruído a partir dos arquivos do console.
+
 ## Mudanças durante o backup
 
 Ao fim de cada ciclo, o programa faz uma rodada adicional de conferência das listagens. Confere as rotas configuradas do webMAN, os troféus, as pastas de personalização habilitadas e por último os saves de cada perfil. Cada jogo alterado é processado antes da leitura do próximo jogo. Se a pasta `savedata` ainda não existia no console, procura por ela mais uma vez.
 
-O programa compara nomes, tamanhos e datas, inclusive nas subpastas. Saves novos ou alterados passam pela validação habitual ainda no mesmo ciclo. Se a listagem do save mudar durante a transferência, a tentativa é descartada e o histórico anterior fica intacto. O programa tenta de novo no próximo ciclo. Consulte as entradas `[Conferência]` em `PS3Backup.log`.
+O programa compara nomes, tamanhos e datas, inclusive nas subpastas. Saves novos ou alterados passam pela validação habitual ainda no mesmo ciclo. Antes de publicar uma versão, o programa confere os arquivos temporários com os dados recebidos e as cópias locais reutilizadas. Se um componente faltar, aparecer sem estar na listagem ou mudar durante a montagem, a tentativa é rejeitada. O histórico anterior fica intacto e o programa tenta de novo no próximo ciclo. Consulte as entradas `[Conferência]` em `PS3Backup.log`.
 
 A conferência mantém os intervalos entre requisições e pode dobrar o número de listagens em um ciclo sem mudanças. Os arquivos com metadados confiáveis e inalterados continuam sem download. Cada pasta tem um instante de leitura diferente. Alterações posteriores à última leitura ficam para o próximo ciclo. Relógios dessincronizados, metadados ausentes ou mudanças que preservem tamanho e data podem impedir a detecção.
 

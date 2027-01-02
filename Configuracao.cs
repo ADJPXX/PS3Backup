@@ -5,6 +5,9 @@ namespace PS3Backup;
 
 internal sealed class Configuracao
 {
+    private static readonly JsonSerializerOptions Leitura = new() { AllowDuplicateProperties = false };
+    private static readonly JsonSerializerOptions Escrita = new() { WriteIndented = true };
+
     public required Uri EnderecoPS3 { get; init; }
     public required string PastaRaiz
     {
@@ -29,11 +32,10 @@ internal sealed class Configuracao
             using var modelo = typeof(Configuracao).Assembly.GetManifestResourceStream("PS3Backup.appsettings.json")
                 ?? throw new InvalidDataException("O executável não contém o modelo de appsettings.json.");
             using var leitor = new StreamReader(modelo);
-            GravarJson(caminho, leitor.ReadToEnd(), sobrescrever: false);
+            GravarJson(caminho, leitor.ReadToEnd());
         }
 
-        var config = JsonSerializer.Deserialize<Configuracao>(File.ReadAllText(caminho),
-            new JsonSerializerOptions { AllowDuplicateProperties = false })
+        var config = JsonSerializer.Deserialize<Configuracao>(File.ReadAllText(caminho), Leitura)
             ?? throw new InvalidDataException("O arquivo appsettings.json está vazio.");
 
         if (config.EnderecoPS3 is not { IsAbsoluteUri: true, Scheme: "http" or "https",
@@ -78,25 +80,28 @@ internal sealed class Configuracao
     public void SalvarEndereco(Uri endereco)
     {
         // Relê o JSON para preservar campos extras e edições feitas durante a procura.
-        var json = JsonNode.Parse(File.ReadAllText(Arquivo)) as JsonObject;
+        var original = File.ReadAllText(Arquivo);
+        var json = JsonNode.Parse(original, documentOptions: new JsonDocumentOptions
+            { AllowDuplicateProperties = false }) as JsonObject;
         if (json?[nameof(EnderecoPS3)] is not JsonValue valor || !valor.TryGetValue<string>(out var atual)
             || !Uri.TryCreate(atual, UriKind.Absolute, out var anterior) || anterior != EnderecoPS3)
             throw new InvalidDataException("O endereço no JSON mudou durante a busca. Alteração preservada.");
 
         json[nameof(EnderecoPS3)] = endereco.GetLeftPart(UriPartial.Authority);
-        var texto = json.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        GravarJson(Arquivo, texto + Environment.NewLine, sobrescrever: true);
+        GravarJson(Arquivo, json.ToJsonString(Escrita) + Environment.NewLine, original);
     }
 
-    private static void GravarJson(string caminho, string texto, bool sobrescrever)
+    private static void GravarJson(string caminho, string texto, string? original = null)
     {
         var temporario = $"{caminho}.{Guid.NewGuid():N}.tmp";
         try
         {
             File.WriteAllText(temporario, texto);
-            File.Move(temporario, caminho, overwrite: sobrescrever);
+            if (original != null && File.ReadAllText(caminho) != original)
+                throw new InvalidDataException("A configuração mudou durante a gravação do IP. Edição preservada.");
+            File.Move(temporario, caminho, overwrite: original != null);
         }
-        catch (IOException) when (!sobrescrever && File.Exists(caminho))
+        catch (IOException) when (original == null && File.Exists(caminho))
         {
             // Outra instância criou o arquivo primeiro. Carregar usará o conteúdo existente.
         }

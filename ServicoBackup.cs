@@ -245,7 +245,9 @@ internal sealed class ServicoBackup(Configuracao config, ClienteWebMan cliente, 
         {
             Console.WriteLine($"[{resumo.Etapa}] [{categoria}] Listando {url.AbsolutePath}");
             var html = await cliente.LerPastaAsync(url, cancelamento);
-            var itens = WebManParser.Listar(html, url, raiz).ToList();
+            // A URL desta pasta já foi validada na raiz da categoria. Um link
+            // para uma pasta irmã ou superior não pertence à cópia desta subpasta.
+            var itens = WebManParser.Listar(html, url, url).ToList();
             Console.WriteLine($"[{resumo.Etapa}] [{categoria}] {url.AbsolutePath} | {itens.Count} item(ns)");
             return itens;
         }

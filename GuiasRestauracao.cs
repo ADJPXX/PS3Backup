@@ -7,9 +7,26 @@ internal static class GuiasRestauracao
     internal const string Nome = "COMO RESTAURAR.txt";
     private const string Assinatura = "PS3Backup | Guia de restauração | ";
 
+    private static bool PodeLerGuia(FileInfo arquivo) => arquivo.Exists && arquivo.Length <= 65536 &&
+        !arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint);
+
     public static bool EhGuiaDeSave(string caminho) =>
         Path.GetFileName(caminho).Equals(Nome, StringComparison.OrdinalIgnoreCase) &&
-        File.Exists(caminho) && File.ReadLines(caminho).FirstOrDefault() == Assinatura + "Save";
+        PodeLerGuia(new FileInfo(caminho)) && File.ReadLines(caminho).FirstOrDefault() == Assinatura + "Save";
+
+    internal static bool SomenteDadosEGuia(string pasta, string dados, string texto)
+    {
+        HistoricoSave.ExigirPastaNormal(pasta);
+        foreach (var entrada in Directory.EnumerateFileSystemEntries(pasta))
+        {
+            if (entrada.Equals(dados, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!Path.GetFileName(entrada).Equals(Nome, StringComparison.OrdinalIgnoreCase) ||
+                !PodeLerGuia(new FileInfo(entrada)) || File.ReadAllText(entrada) != texto)
+                return false;
+        }
+        return true;
+    }
 
     private static string Ftp(Uri endereco) => $"""
         CONEXÃO POR FTP NO FILEZILLA CLIENT OU WINSCP
@@ -56,6 +73,32 @@ internal static class GuiasRestauracao
         Para uma cópia protegida, abra Protegido e a data desejada.
         Não misture versões nem envie esta pasta de jogo ou os guias para o PS3.
         """;
+
+    internal static string SaveLocal(Uri endereco, string perfil, string pasta)
+    {
+        var id = Path.GetFileName(pasta);
+        var raiz = new Uri(endereco, $"/dev_hdd0/home/{perfil}/savedata/");
+        var guia = new FileInfo(Path.Combine(pasta, Nome));
+        if (PodeLerGuia(guia))
+        {
+            // O Windows remove alguns caracteres do nome original. Ao reorganizar
+            // sem o PS3, só reutilize o destino se bater com o perfil e o ID local.
+            var linhas = File.ReadLines(guia.FullName).Take(5).ToArray();
+            var prefixo = $"Destino no PS3            {raiz.AbsolutePath}";
+            if (linhas.Length == 5 && linhas[0] == Assinatura + "Save" &&
+                linhas[4].StartsWith(prefixo, StringComparison.Ordinal) && linhas[4].EndsWith('/') &&
+                linhas[4].Length > prefixo.Length + 1)
+            {
+                var nome = linhas[4][prefixo.Length..^1];
+                if (!nome.Any(char.IsControl) &&
+                    Uri.TryCreate(raiz, Uri.EscapeDataString(nome) + "/", out var original) &&
+                    WebManParser.NoEscopo(raiz, original) &&
+                    WebManParser.NomeLocal(original).Equals(id, StringComparison.OrdinalIgnoreCase))
+                    return Save(original, perfil);
+            }
+        }
+        return Save(new Uri(raiz, Uri.EscapeDataString(id) + "/"), perfil);
+    }
 
     public static string Save(Uri pastaRemota, string perfil)
     {
@@ -154,18 +197,19 @@ internal static class GuiasRestauracao
     internal static string? PerfilTrofeusAnterior(string raiz)
     {
         var arquivo = new FileInfo(Path.Combine(raiz, Nome));
-        if (!arquivo.Exists || arquivo.Length > 65536 || arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        if (!PodeLerGuia(arquivo))
             return null;
         var linhas = File.ReadLines(arquivo.FullName).Take(4).ToArray();
         const string prefixo = @"Trophy\  ->  /dev_hdd0/home/";
         const string sufixo = "/trophy/";
         if (linhas.Length != 4 || linhas[0] != Assinatura + "Trophy" ||
+            linhas[3].Length != prefixo.Length + 8 + sufixo.Length ||
             !linhas[3].StartsWith(prefixo, StringComparison.Ordinal) ||
             !linhas[3].EndsWith(sufixo, StringComparison.Ordinal))
             return null;
 
         var perfil = linhas[3][prefixo.Length..^sufixo.Length];
-        return perfil.Length == 8 && perfil.All(char.IsAsciiDigit) ? perfil : null;
+        return perfil.All(char.IsAsciiDigit) ? perfil : null;
     }
 
     public static string Trofeus(Uri endereco, string[] perfis)
@@ -394,8 +438,7 @@ internal static class GuiasRestauracao
         if (!marcador.Exists || marcador.Length > 512 || marcador.Attributes.HasFlag(FileAttributes.ReparsePoint))
             return;
         var guia = new FileInfo(caminho);
-        if (!guia.Exists || guia.Length > 65536 || guia.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-            File.ReadAllText(caminho) != texto)
+        if (!PodeLerGuia(guia) || File.ReadAllText(caminho) != texto)
             return;
         var anterior = File.ReadAllText(marcador.FullName).Trim();
         if (anterior == destinoRestauracao || anterior == destinoRestauracao.TrimEnd('/'))

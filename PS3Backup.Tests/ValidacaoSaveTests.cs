@@ -27,6 +27,25 @@ public sealed class ValidacaoSaveTests : IDisposable
         ArquivosWebMan = ["/dev_hdd0/tmp/wm_config.bin"]
     };
 
+    [Theory]
+    [InlineData(127, 0, false)]
+    [InlineData(128, 0, true)]
+    [InlineData(65535, 1, false)]
+    [InlineData(65536, 65, true)]
+    [InlineData(65536, 66, false)]
+    [InlineData(100000, 100, true)]
+    [InlineData(100000, 101, false)]
+    public async Task MantemLimiaresDeZerosSemVersaoAnterior(int tamanho, int naoZerados, bool suspeito)
+    {
+        var dados = new byte[tamanho];
+        dados.AsSpan(tamanho - naoZerados).Fill(1);
+        _dados["dados"] = dados;
+        var resumo = await ExecutarAsync(1);
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Equal(suspeito ? 1 : 0, resumo.NovasQuarentenas);
+        Assert.Equal(suspeito ? 0 : 1, resumo.VersoesSalvas);
+    }
+
     [Fact]
     public async Task DetectaTrechoZeradoAtravessandoDoisBlocos()
     {
@@ -64,7 +83,9 @@ public sealed class ValidacaoSaveTests : IDisposable
         Assert.Equal([Raiz, Jogo, Jogo, Raiz], _pedidos);
         var apos = await ExecutarAsync(2, mudarNaConsulta: 3);
         Assert.Equal(1, apos.Rejeitadas);
-        Assert.Contains("após o download", apos.CriarAviso(true)!.Value.Texto);
+        using var destaques = new StringWriter();
+        apos.ExibirDestaques(destaques);
+        Assert.Contains("após o download", destaques.ToString());
         Assert.Equal([Raiz, Jogo, Jogo, Jogo + "dados", Jogo, Raiz], _pedidos);
         Assert.Equal(antes, File.ReadAllBytes(Indice));
         Assert.Single(Historico.Versoes);
@@ -140,11 +161,13 @@ public sealed class ValidacaoSaveTests : IDisposable
         _dados["ICON0.PNG"] = "abc"u8.ToArray();
         var isolada = await ExecutarAsync(1);
         Assert.Equal((1, 0, 0), (isolada.NovasQuarentenas, isolada.VersoesSalvas, isolada.Falhas));
-        var aviso = isolada.CriarAviso(true)!.Value;
-        Assert.Contains("NOVA QUARENTENA", aviso.Titulo);
-        Assert.Contains(Path.Combine("ABC", "JOGO"), aviso.Texto);
-        Assert.Contains("PARAM.PFD", aviso.Texto);
-        Assert.Contains("ICON0.PNG", aviso.Texto);
+        using var destaques = new StringWriter();
+        isolada.ExibirDestaques(destaques);
+        var texto = destaques.ToString();
+        Assert.Contains("NOVA QUARENTENA", texto);
+        Assert.Contains(Path.Combine("ABC", "JOGO"), texto);
+        Assert.Contains("PARAM.PFD", texto);
+        Assert.Contains("ICON0.PNG", texto);
         var caminho = Assert.Single(Quarentena.Versoes);
         var relatorio = File.ReadAllText(Path.Combine(caminho, "DIAGNOSTICO.txt"));
         Assert.Contains("PARAM.PFD", relatorio);
@@ -154,7 +177,10 @@ public sealed class ValidacaoSaveTests : IDisposable
         Assert.False(File.Exists(Indice));
         var repetida = await ExecutarAsync(1);
         Assert.Equal((1, 0, 0), (repetida.EmQuarentena, repetida.NovasQuarentenas, repetida.Arquivos));
-        Assert.Null(repetida.CriarAviso(true));
+        using var seguintes = new StringWriter();
+        repetida.ExibirDestaques(seguintes);
+        Assert.Contains("JÁ EM QUARENTENA", seguintes.ToString());
+        Assert.DoesNotContain("NOVA QUARENTENA", seguintes.ToString());
         Assert.Equal([Raiz, Jogo, Raiz, Jogo], _pedidos);
 
         _dados["PARAM.PFD"] = SaveSimulado.Pfd();

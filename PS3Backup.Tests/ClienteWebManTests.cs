@@ -62,6 +62,29 @@ public sealed class ClienteWebManTests : IDisposable
         Assert.Equal(1, servidor.Pedidos);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConteudoParcialOuCodificadoComStatus200PreservaAnterior(bool parcial)
+    {
+        var servidor = new Simulador(() =>
+        {
+            var conteudo = new ByteArrayContent([1, 2, 3, 4]);
+            if (parcial)
+                conteudo.Headers.ContentRange = new(0, 3, 8);
+            else
+                conteudo.Headers.ContentEncoding.Add("gzip");
+            return new HttpResponseMessage { Content = conteudo };
+        });
+        using var http = new HttpClient(servidor);
+        File.WriteAllText(Destino, "anterior");
+        var item = new ItemWebMan(Arquivo, "wm_config.bin", false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Cliente(http).BaixarArquivoAsync(item, Destino, default));
+        Assert.Equal("anterior", File.ReadAllText(Destino));
+        Assert.Equal(1, servidor.Pedidos);
+        Assert.Empty(_pasta.GetFiles("*.tmp"));
+    }
+
     [Fact]
     public async Task RecusaConfiguracaoWebManVaziaNaPrimeiraCopia()
     {

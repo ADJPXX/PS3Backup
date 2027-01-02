@@ -74,9 +74,8 @@ internal sealed class OrganizadorSaves(string raiz, string perfil, int limiteQua
                 var destino = Agrupar(caminho, historico);
                 if (endereco != null)
                 {
-                    var url = new Uri(endereco, $"/dev_hdd0/home/{perfil}/savedata/{Uri.EscapeDataString(id)}/");
                     GuiasRestauracao.Gravar(Path.GetDirectoryName(destino)!, GuiasRestauracao.Jogo());
-                    GuiasRestauracao.Gravar(destino, GuiasRestauracao.Save(url, perfil));
+                    GuiasRestauracao.Gravar(destino, GuiasRestauracao.SaveLocal(endereco, perfil, destino));
                 }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -139,13 +138,22 @@ internal sealed class OrganizadorSaves(string raiz, string perfil, int limiteQua
         var jogo = Path.Combine(raiz, titulo);
         if (jogo.Equals(pai, StringComparison.OrdinalIgnoreCase))
             return caminho;
-        Directory.CreateDirectory(jogo);
-        HistoricoSave.ExigirPastaNormal(jogo);
-        if (Registrado(jogo) || File.Exists(Path.Combine(jogo, "PARAM.SFO")))
-            throw new InvalidDataException($"Já existe um save em {jogo}. Nenhum histórico foi mesclado.");
-
         var destino = Path.Combine(jogo, id);
-        Directory.Move(caminho, destino);
+        // Ao descobrir o título, reaproveita a pasta provisória com o seu guia,
+        // sem levar notas particulares nem outros saves do mesmo código.
+        if (pai != raiz && !Path.Exists(jogo) &&
+            GuiasRestauracao.SomenteDadosEGuia(pai, caminho, GuiasRestauracao.Jogo()))
+        {
+            Directory.Move(pai, jogo);
+        }
+        else
+        {
+            Directory.CreateDirectory(jogo);
+            HistoricoSave.ExigirPastaNormal(jogo);
+            if (Registrado(jogo) || File.Exists(Path.Combine(jogo, "PARAM.SFO")))
+                throw new InvalidDataException($"Já existe um save em {jogo}. Nenhum histórico foi mesclado.");
+            Directory.Move(caminho, destino);
+        }
         _locais[id] = destino;
         Console.WriteLine($"[Save] Organizado em {destino}");
         return destino;

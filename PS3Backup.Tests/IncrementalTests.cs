@@ -158,6 +158,42 @@ public sealed class IncrementalTests : IDisposable
         Assert.Empty(_pasta.GetDirectories("*.tmp", SearchOption.AllDirectories));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NaoSobrescreveIndiceCriadoOuAlteradoDuranteDownload(bool jaExistia)
+    {
+        if (jaExistia)
+            await ExecutarAsync(Linha("dados"), _ => "bom!");
+
+        const string externo = "{ }";
+        var resultado = await ExecutarAsync(Linha("dados", "23:00"), _ =>
+        {
+            File.WriteAllText(Indice, externo);
+            return "novo";
+        });
+
+        Assert.Equal(externo, File.ReadAllText(Indice));
+        Assert.Equal(1, resultado.Falhas);
+        Assert.Equal(EstadoMonitoramento.Indisponivel, resultado.Monitoramento);
+        Assert.Empty(_pasta.GetFiles("*.tmp"));
+    }
+
+    [Fact]
+    public async Task IndiceDuplicadoNaoPermitePularArquivoAlterado()
+    {
+        await ExecutarAsync(Linha("dados"), _ => "bom!");
+        var json = File.ReadAllText(Indice);
+        File.WriteAllText(Indice, json[..^1] + "," + json[1..]);
+
+        var resultado = await ExecutarAsync(Linha("dados"), _ => "novo");
+        Assert.Equal(0, resultado.Falhas);
+        Assert.Equal("novo", File.ReadAllText(Local("dados")));
+        Assert.Contains(Save + "dados", _downloads);
+        await ExecutarAsync(Linha("dados"), _ => "novo");
+        Assert.Empty(_downloads);
+    }
+
     [Fact]
     public async Task IndiceLegadoComDataMinimaForcaNovaLeituraSemInterromperCiclo()
     {
@@ -265,7 +301,9 @@ public sealed class IncrementalTests : IDisposable
         var resultado = await ExecutarAsync(Jogo, nome => nome == "Jogo/dados" ? "novo" : corpo,
             Linha("dados", "22:31") + Linha("param", "22:31", tamanho));
         Assert.Equal(1, resultado.Falhas);
-        Assert.Contains("param", resultado.CriarAviso(true)!.Value.Texto);
+        using var destaques = new StringWriter();
+        resultado.ExibirDestaques(destaques);
+        Assert.Contains("param", destaques.ToString());
         Assert.Equal("bom!", LerJogo("dados"));
         Assert.Equal("bom!", LerJogo("param"));
         Assert.Equal(anterior, File.ReadAllBytes(Indice));

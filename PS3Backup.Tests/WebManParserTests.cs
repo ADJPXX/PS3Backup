@@ -48,6 +48,36 @@ public class WebManParserTests
     }
 
     [Fact]
+    public void IgnoraSegundaColunaMesmoQuandoAPrimeiraForCabecalho()
+    {
+        const string html = """
+            <table id="files"><tbody>
+              <tr><th>Nome</th><td><a class="w" href="auxiliar.bin">outro</a></td></tr>
+              <tr><th>Nome</th><td><a href="outro.bin">...</a></td></tr>
+              <tr><td><a href="dados.bin">...</a></td></tr>
+            </tbody></table>
+            """;
+        var item = Assert.Single(WebManParser.Listar(html, Raiz, Raiz));
+        Assert.Equal("dados.bin", item.Nome);
+    }
+
+    [Fact]
+    public void UsaBytesExatosDoTituloDaCelulaMesmoComTamanhoArredondado()
+    {
+        const string html = """
+            <table id="files">
+              <tr><td><a href="dados.bin">...</a></td><td title="14,214 bytes">13 KB</td></tr>
+              <tr><td><a href="icone.png">...</a></td>
+                <td title="Tamanho"><a href="/copy.ps3" title="2,200 b">2 KB</a></td></tr>
+            </table>
+            """;
+        var itens = WebManParser.Listar(html, Raiz, Raiz).ToList();
+        Assert.Equal(2, itens.Count);
+        Assert.Equal(14214L, itens[0].Tamanho);
+        Assert.Equal(2200L, itens[1].Tamanho);
+    }
+
+    [Fact]
     public void IgnoraLinksDeTabelasInternasEPreservaLinksEmSpan()
     {
         const string html = """

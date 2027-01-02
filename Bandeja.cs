@@ -16,7 +16,6 @@ internal sealed class Bandeja : ApplicationContext
     private readonly ContextMenuStrip _menu = new();
     private readonly NotifyIcon _icone;
     private readonly Icon _logo;
-    private bool _avisoComRegistro;
     private bool _protecaoSolicitada;
 
     public Bandeja(HttpClient http)
@@ -38,12 +37,6 @@ internal sealed class Bandeja : ApplicationContext
             Text = "PS3Backup",
             ContextMenuStrip = _menu,
             Visible = true
-        };
-
-        _icone.BalloonTipClicked += (_, _) =>
-        {
-            if (_avisoComRegistro)
-                Abrir(RegistroBackup.Caminho);
         };
 
         // Inicia o primeiro ciclo quando a fila de mensagens da bandeja já está ativa.
@@ -99,11 +92,6 @@ internal sealed class Bandeja : ApplicationContext
                     : $" | {resumo.VersoesSalvas} versões preservadas";
             if (resumo.EmQuarentena > 0)
                 _estado.Text += $" | {resumo.EmQuarentena} em quarentena";
-            if (resumo.CriarAviso(comRegistro) is { } aviso)
-            {
-                _avisoComRegistro = comRegistro;
-                _icone.ShowBalloonTip(10000, aviso.Titulo, aviso.Texto, ToolTipIcon.Warning);
-            }
             if (resumo.Rejeitadas > 0)
                 _estado.Text += $" | {resumo.Rejeitadas} rejeitada(s)";
             if (resumo.Falhas > resumo.Rejeitadas)
@@ -227,7 +215,9 @@ internal sealed class Bandeja : ApplicationContext
             if (seletor.ShowDialog() != DialogResult.OK || _cancelamento.IsCancellationRequested)
                 return;
             selecionada = seletor.SelectedPath;
-            var protecao = new ProtecaoSave(config, selecionada);
+            var token = _cancelamento.Token;
+            var protecao = await Task.Run(() => new ProtecaoSave(config, selecionada, token), token);
+            token.ThrowIfCancellationRequested();
             var anterior = protecao.Anterior;
             var pergunta = $"Proteger esta versão fora da rotação automática?\n\n{protecao.Versao}";
             if (anterior != null)
@@ -235,7 +225,6 @@ internal sealed class Bandeja : ApplicationContext
             if (MessageBox.Show(pergunta, "PS3Backup", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
-            var token = _cancelamento.Token;
             using var registro = RegistroBackup.TentarAbrir();
             Console.WriteLine($"[Manual] [Save] Protegendo {protecao.Versao}");
             var destino = await Task.Run(() => protecao.Proteger(anterior != null, token), token);

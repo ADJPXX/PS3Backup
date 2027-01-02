@@ -140,8 +140,13 @@ public sealed class HistoricoSaveTests : IDisposable
         Assert.Equal("protegida", Ler(historico.AbrirProtegido().Atual));
     }
 
-    [Fact]
-    public void ProtecaoRecusaVersaoRetiradaDoHistoricoAposSelecao()
+    [Theory]
+    [InlineData("controle")]
+    [InlineData("alterado")]
+    [InlineData("apagado")]
+    [InlineData("novo")]
+    [InlineData("mesmaDataETamanho")]
+    public void ProtecaoRecusaMudancaAposSelecao(string tipo)
     {
         var perfil = new Configuracao
         {
@@ -156,8 +161,21 @@ public sealed class HistoricoSaveTests : IDisposable
         }
         GravarControle(jogo, [PrimeiraNova, SegundaNova]);
         var anterior = new ProtecaoSave(perfil, Path.Combine(jogo, PrimeiraNova)).Proteger(false, default);
-        var escolha = new ProtecaoSave(perfil, Path.Combine(jogo, SegundaNova));
-        GravarControle(jogo, [PrimeiraNova]);
+        var selecao = Path.Combine(jogo, SegundaNova);
+        var escolha = new ProtecaoSave(perfil, selecao);
+        var dados = Path.Combine(selecao, "dados");
+        switch (tipo)
+        {
+            case "controle": GravarControle(jogo, [PrimeiraNova]); break;
+            case "alterado": File.AppendAllText(dados, "mais"); break;
+            case "apagado": File.Delete(dados); break;
+            case "novo": File.WriteAllText(dados + ".novo", "novo"); break;
+            case "mesmaDataETamanho":
+                var data = File.GetLastWriteTimeUtc(dados);
+                File.WriteAllText(dados, PrimeiraNova);
+                File.SetLastWriteTimeUtc(dados, data);
+                break;
+        }
 
         Assert.Throws<InvalidDataException>(() => escolha.Proteger(true, default));
         Assert.Equal(PrimeiraNova, Ler(anterior));
@@ -174,6 +192,41 @@ public sealed class HistoricoSaveTests : IDisposable
         GravarControle(Jogo, [nome, Primeira]);
         Assert.Throws<InvalidDataException>(() => new HistoricoSave(Jogo, Perfil));
         Assert.True(Directory.Exists(Path.Combine(Jogo, Primeira)));
+    }
+
+    [Fact]
+    public void IgnoraTemporarioDoControleAposInterrupcaoSemRemoverArquivos()
+    {
+        Directory.CreateDirectory(Jogo);
+        var temporario = Path.Combine(Jogo, $".versoes.json.{Guid.NewGuid():N}.tmp");
+        File.WriteAllText(temporario, "parcial");
+        var historico = new HistoricoSave(Jogo, Perfil);
+        Assert.False(historico.TemCopia);
+        historico.Publicar(CriarVersao(_raiz.FullName, "nova", "novo"), PrimeiraNova);
+        Assert.Equal("novo", Ler(Assert.Single(new HistoricoSave(Jogo, Perfil).Versoes)));
+        Assert.Equal("parcial", File.ReadAllText(temporario));
+    }
+
+    [Fact]
+    public void RecusaChavesDuplicadasNoHistoricoSemAlterarVersoes()
+    {
+        var original = CriarVersao(Jogo, PrimeiraNova, "original");
+        GravarControle(Jogo, [PrimeiraNova]);
+        var arquivo = Path.Combine(Jogo, ".versoes.json");
+        File.WriteAllText(arquivo, "{\"Perfil\":\"00000007\"," + File.ReadAllText(arquivo)[1..]);
+        Assert.Throws<InvalidDataException>(() => new HistoricoSave(Jogo, Perfil));
+        Assert.Equal("original", Ler(original));
+    }
+
+    [Fact]
+    public void RetomaOPlanoOriginalMesmoSeOSegundoAnteriorFicouLivre()
+    {
+        CriarVersao(Jogo, Primeira, "original");
+        GravarControle(Jogo, [Primeira], plano: new() { [Primeira] = SegundaNova });
+        var historico = new HistoricoSave(Jogo, Perfil);
+        historico.AtualizarDatas(3);
+        Assert.Equal(SegundaNova, Path.GetFileName(historico.Atual));
+        Assert.Equal("original", Ler(historico.Atual));
     }
 
     [Fact]

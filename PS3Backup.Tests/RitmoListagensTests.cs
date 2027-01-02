@@ -7,6 +7,28 @@ public class RitmoListagensTests
     private static readonly TimeSpan Rapida = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan Normal = TimeSpan.FromMilliseconds(1500);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ListagemLentaImpoeRecuoMesmoSemIndiceOuDepoisDeDownload(bool aposDownload)
+    {
+        var ritmo = new RitmoListagens(1500);
+        if (aposDownload)
+        {
+            ritmo.IniciarIncremental();
+            ritmo.RegistrarResposta(Rapida);
+            ritmo.DesativarAceleracao();
+        }
+
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(499));
+        Assert.Equal(Normal, ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(TimeSpan.FromMilliseconds(500), conexaoInicial: !aposDownload);
+        Assert.False(ritmo.ConfirmandoConexao);
+        Assert.Equal(TimeSpan.FromSeconds(3), ritmo.EsperaRestante(TimeSpan.Zero));
+        ritmo.RegistrarResposta(Rapida);
+        Assert.Equal(TimeSpan.FromSeconds(3), ritmo.EsperaRestante(TimeSpan.Zero));
+    }
+
     [Fact]
     public void SoAceleraComIndiceEDuasListagensEstaveisSeguidas()
     {

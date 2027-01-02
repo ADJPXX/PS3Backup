@@ -110,16 +110,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
                 var dados = Path.Combine(_temporaria!, "Dados");
                 if (TemCopia)
                     CompletarPasta(Atual, dados, token);
-                // A cópia local pode ter mudado enquanto outros arquivos vinham do PS3.
-                foreach (var (local, item) in _arquivos)
-                {
-                    if (_recebidos.ContainsKey(local))
-                        continue;
-                    var relativo = Path.GetRelativePath(Atual, local);
-                    if (!await indice.ConteudoConfereAsync(item, Path.Combine(dados, relativo), token))
-                        throw new InvalidDataException($"O componente local {relativo} mudou durante a cópia.");
-                    Console.WriteLine($"[Save] [REUTILIZADO] {item.Url.AbsolutePath} | Cópia local conferida.");
-                }
+                await ConferirCopiaAsync(dados, indice, token);
                 Console.WriteLine($"[Save] [VALIDAÇÃO] {raiz.AbsolutePath} | Conferindo estrutura e histórico.");
                 suspeitas = ValidadorSave.Verificar(dados, _historico.Versoes, token);
             }
@@ -152,11 +143,53 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
                 : $"Conteúdo idêntico após reler {_recebidos.Count} arquivo(s). Sem nova versão.");
         }
 
-        // Registra o hash dos bytes recebidos, sem reler o arquivo após a publicação.
+        // Usa os hashes conferidos antes de publicar, sem reler o histórico.
         foreach (var (item, hash, inicio) in _recebidos.Values)
             indice.Registrar(item, hash, inicio);
         token.ThrowIfCancellationRequested();
         _historico.AplicarLimite();
+    }
+
+    private async Task ConferirCopiaAsync(string dados, IndiceBackup indice, CancellationToken token)
+    {
+        // A montagem precisa conter exatamente os componentes listados. Compare os
+        // recebidos com o download e os reaproveitados com o índice da versão anterior.
+        var pendentes = new HashSet<string>(_arquivos.Keys, StringComparer.OrdinalIgnoreCase);
+        var pastas = new Stack<string>();
+        pastas.Push(dados);
+        while (pastas.TryPop(out var pastaAtual))
+        {
+            HistoricoSave.ExigirPastaNormal(pastaAtual);
+            foreach (var entrada in new DirectoryInfo(pastaAtual).EnumerateFileSystemInfos())
+            {
+                token.ThrowIfCancellationRequested();
+                var relativo = Path.GetRelativePath(dados, entrada.FullName);
+                if (entrada.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException($"Link inesperado na cópia do save: {relativo}.");
+                if (entrada is DirectoryInfo)
+                {
+                    pastas.Push(entrada.FullName);
+                    continue;
+                }
+
+                var local = Path.Combine(Atual, relativo);
+                if (!pendentes.Remove(local))
+                    throw new InvalidDataException($"Componente inesperado na cópia do save: {relativo}.");
+                var item = _arquivos[local];
+                if (_recebidos.TryGetValue(local, out var recebido))
+                {
+                    if (await IndiceBackup.CalcularHashAsync(entrada.FullName, token) != recebido.Hash)
+                        throw new InvalidDataException($"O componente recebido {relativo} mudou durante a cópia.");
+                    continue;
+                }
+
+                if (!await indice.ConteudoConfereAsync(item, entrada.FullName, token))
+                    throw new InvalidDataException($"O componente local {relativo} mudou durante a cópia.");
+                Console.WriteLine($"[Save] [REUTILIZADO] {item.Url.AbsolutePath} | Cópia local conferida.");
+            }
+        }
+        if (pendentes.Count > 0)
+            throw new InvalidDataException($"Componente ausente na cópia: {Path.GetRelativePath(Atual, pendentes.First())}.");
     }
 
     private async Task ConferirListagensAsync(ClienteWebMan cliente, Uri raiz, string momento, CancellationToken token)
@@ -164,7 +197,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
         foreach (var (url, itens) in _listagens)
         {
             var html = await cliente.LerPastaAsync(url, token);
-            var depois = WebManParser.Listar(html, url, raiz).ToList();
+            var depois = WebManParser.Listar(html, url, url).ToList();
             if (!ConferenciaBackup.MesmaListagem(itens, depois))
             {
                 ConferenciaBackup.RegistrarDiferencas(itens, depois, $"Save | {momento}");
@@ -277,6 +310,8 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
     // Sem destino, só confere se algum componente desapareceu da listagem.
     private void CompletarPasta(string origem, string? destino, CancellationToken token)
     {
+        if (destino != null)
+            HistoricoSave.ExigirPastaNormal(destino);
         foreach (var entrada in new DirectoryInfo(origem).EnumerateFileSystemInfos())
         {
             token.ThrowIfCancellationRequested();
@@ -299,7 +334,7 @@ internal sealed class AtualizacaoSave(string pasta, string perfil, int limiteQua
             }
             else if (item.Tamanho == 0 && entrada is FileInfo { Length: > 0 })
                 throw new InvalidDataException($"O arquivo {entrada.Name} ficou vazio.");
-            else if (caminho != null && !File.Exists(caminho))
+            else if (caminho != null && !_recebidos.ContainsKey(entrada.FullName))
                 File.Copy(entrada.FullName, caminho);
         }
     }

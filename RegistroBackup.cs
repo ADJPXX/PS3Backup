@@ -5,7 +5,8 @@ namespace PS3Backup;
 internal sealed class RegistroBackup : TextWriter
 {
     private const long Limite = 100L * 1024 * 1024;
-    public static string Caminho => Path.Combine(AppContext.BaseDirectory, "PS3Backup.log");
+    private const string NomeArquivo = "PS3Backup.log";
+    public static string Caminho => Path.Combine(AppContext.BaseDirectory, NomeArquivo);
     private readonly TextWriter _saida = Console.Out;
     private readonly TextWriter _erros = Console.Error;
     private TextWriter _arquivo;
@@ -20,12 +21,35 @@ internal sealed class RegistroBackup : TextWriter
         {
             caminho ??= Caminho;
             var cheio = new FileInfo(caminho) is { Exists: true, Length: >= Limite };
-            return new RegistroBackup(AbrirArquivo(caminho, cheio), manterConsole);
+            var registro = new RegistroBackup(AbrirArquivo(caminho, cheio), manterConsole);
+            registro.RemoverRegistroAntigo(caminho);
+            return registro;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // O registro pode estar bloqueado. A cópia ainda deve ser tentada.
             return null;
+        }
+    }
+
+    private void RemoverRegistroAntigo(string caminho)
+    {
+        // A rotação antiga mantinha uma cópia .1. Só a remova depois de
+        // abrir o registro ativo e sem atingir outros arquivos da pasta.
+        if (!string.Equals(Path.GetFileName(caminho), NomeArquivo, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var antigo = new FileInfo(caminho + ".1");
+        try
+        {
+            if (!antigo.Exists || antigo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return;
+            antigo.Delete();
+            WriteLine($"[Registro] Removido {antigo.Name} da rotação anterior.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            WriteLine($"[Registro] [AVISO] Falha ao remover {antigo.Name}. Nova tentativa na próxima abertura. {ex.Message}");
         }
     }
 

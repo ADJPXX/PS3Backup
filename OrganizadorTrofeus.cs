@@ -13,6 +13,24 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
     private readonly HashSet<string> _guias = new(StringComparer.OrdinalIgnoreCase);
     private const string Controle = ".perfil.json";
     private sealed record Vinculo(string Perfil);
+    private static readonly JsonSerializerOptions OpcoesControle = new() { AllowDuplicateProperties = false };
+
+    private static string LerPerfil(FileInfo arquivo)
+    {
+        if (arquivo.Length > 1024 || arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.");
+        try
+        {
+            var perfil = JsonSerializer.Deserialize<Vinculo>(File.ReadAllText(arquivo.FullName), OpcoesControle)?.Perfil;
+            if (perfil == null || !NomeDePerfil(perfil))
+                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.");
+            return perfil;
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.", ex);
+        }
+    }
 
     // Apenas o formato sem subpasta por perfil compartilha o mesmo destino
     // para todos os usuários. Preserva esse vínculo ao alternar os formatos.
@@ -24,18 +42,7 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
         {
             if (perfis.Length > 1)
                 return;
-            if (arquivo.Length > 1024 || arquivo.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.");
-            try
-            {
-                anterior = JsonSerializer.Deserialize<Vinculo>(File.ReadAllText(arquivo.FullName))?.Perfil;
-            }
-            catch (JsonException ex)
-            {
-                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.", ex);
-            }
-            if (anterior == null || !NomeDePerfil(anterior))
-                throw new InvalidDataException($"Controle de perfil inválido em {arquivo.FullName}.");
+            anterior = LerPerfil(arquivo);
         }
         else
         {
@@ -57,8 +64,15 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
     public static void VincularPerfil(string raiz, string perfil)
     {
         var arquivo = Path.Combine(raiz, Controle);
+        // A leitura das pastas remotas pode demorar. Confira novamente o vínculo
+        // antes de gravar se o controle tiver sido alterado durante a consulta.
         if (File.Exists(arquivo))
+        {
+            var anterior = LerPerfil(new FileInfo(arquivo));
+            if (anterior != perfil)
+                throw new InvalidDataException($"Trophy já pertence ao perfil {anterior}. Cópia preservada.");
             return;
+        }
         var temporario = $"{arquivo}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -157,7 +171,7 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
                 // Se a primeira transferência não trouxe o título, reutiliza a
                 // pasta provisória sem arrastar arquivos particulares do usuário.
                 if (Path.GetFileName(pai) == alternativa && !Path.Exists(jogo) &&
-                    Directory.EnumerateFileSystemEntries(pai).SequenceEqual([caminho], StringComparer.OrdinalIgnoreCase))
+                    GuiasRestauracao.SomenteDadosEGuia(pai, caminho, GuiasRestauracao.JogoTrofeus(perfil)))
                 {
                     Directory.Move(pai, jogo);
                 }
@@ -173,7 +187,7 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
             }
         }
 
-        if (Path.GetFileName(pai) != alternativa && !_guias.Contains(pai))
+        if (!_guias.Contains(pai))
         {
             GuiasRestauracao.Gravar(pai, GuiasRestauracao.JogoTrofeus(perfil));
             _guias.Add(pai);
@@ -182,7 +196,7 @@ internal sealed class OrganizadorTrofeus(string raiz, string perfil)
 
     private static string? LerTitulo(string caminho, string id)
     {
-        if (!File.Exists(caminho))
+        if (!File.Exists(caminho) || File.GetAttributes(caminho).HasFlag(FileAttributes.ReparsePoint))
             return null;
         using var arquivo = File.OpenRead(caminho);
         if (arquivo.Length is 0 or > 1024 * 1024)

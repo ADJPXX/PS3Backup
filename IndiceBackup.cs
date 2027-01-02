@@ -8,7 +8,9 @@ internal sealed class IndiceBackup
     private sealed record Registro(long Tamanho, DateTime? Modificado, string Sha256,
         DateTime? CopiadoEmUtc = null);
 
+    private static readonly JsonSerializerOptions Leitura = new() { AllowDuplicateProperties = false };
     private readonly string _arquivo;
+    private byte[]? _hashOriginal;
     private readonly Dictionary<string, Registro> _itens = new(StringComparer.Ordinal);
     private bool _alterado;
 
@@ -23,8 +25,13 @@ internal sealed class IndiceBackup
 
         try
         {
-            using var origem = File.OpenRead(_arquivo);
-            _itens = JsonSerializer.Deserialize<Dictionary<string, Registro>>(origem)
+            var bytes = File.ReadAllBytes(_arquivo);
+            _hashOriginal = SHA256.HashData(bytes);
+            ReadOnlySpan<byte> json = bytes;
+            var bom = System.Text.Encoding.UTF8.Preamble;
+            if (json.StartsWith(bom))
+                json = json[bom.Length..];
+            _itens = JsonSerializer.Deserialize<Dictionary<string, Registro>>(json, Leitura)
                 ?? throw new JsonException("Índice vazio.");
         }
         catch (JsonException)
@@ -147,10 +154,20 @@ internal sealed class IndiceBackup
         var temporario = $"{_arquivo}.{Guid.NewGuid():N}.tmp";
         try
         {
+            var dados = JsonSerializer.SerializeToUtf8Bytes(_itens);
             using (var destino = new FileStream(temporario, FileMode.CreateNew, FileAccess.Write))
-                JsonSerializer.Serialize(destino, _itens);
+                destino.Write(dados);
 
-            File.Move(temporario, _arquivo, overwrite: true);
+            // Uma restauração ou edição pode ter ocorrido enquanto o PS3 era consultado.
+            // Se não havia índice, a própria troca sem sobrescrita protege um recém-criado.
+            if (_hashOriginal != null)
+            {
+                using var atual = File.OpenRead(_arquivo);
+                if (!SHA256.HashData(atual).AsSpan().SequenceEqual(_hashOriginal))
+                    throw new InvalidDataException("O índice mudou durante o backup. Alteração local preservada.");
+            }
+            File.Move(temporario, _arquivo, overwrite: _hashOriginal != null);
+            _hashOriginal = SHA256.HashData(dados);
             _alterado = false;
             Console.WriteLine($"[Índice] Atualizado em {_arquivo} | {_itens.Count} registro(s)");
         }

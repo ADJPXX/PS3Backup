@@ -101,6 +101,45 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         Assert.Single(_pedidos, r => r == Jogo + "PARAM.SFO");
     }
 
+    [Theory]
+    [InlineData("apagado")]
+    [InlineData("alterado")]
+    [InlineData("extra")]
+    public async Task RejeitaInterferenciaNaPastaTemporariaSemMisturarVersoes(string tipo)
+    {
+        var alterar = false;
+        HttpContent? Responder(string rota)
+        {
+            if (alterar && rota == Jogo && _pedidos[^2] == Jogo + "dados")
+            {
+                var temporaria = Assert.Single(_raiz.GetDirectories("*.tmp", SearchOption.AllDirectories));
+                var dados = Path.Combine(temporaria.FullName, "Dados", "dados");
+                if (tipo == "apagado")
+                    File.Delete(dados);
+                else
+                    File.WriteAllText(tipo == "extra" ? dados + ".extra" : dados, "ruim");
+            }
+            return rota switch
+            {
+                Save => Lista(Pasta("JOGO")),
+                Jogo => Lista(Sfo + Arquivo("dados", alterar ? 2 : 1)),
+                Jogo + "dados" => new StringContent(alterar ? "novo" : "bom!"),
+                _ => null
+            };
+        }
+
+        await ExecutarAsync(Responder);
+        var indice = File.ReadAllBytes(Local(".ps3backup.json"));
+        alterar = true;
+        var resumo = await ExecutarAsync(Responder);
+        Assert.Equal(1, resumo.Rejeitadas);
+        Assert.Equal(0, resumo.VersoesSalvas);
+        Assert.Equal(0, resumo.EmQuarentena);
+        Assert.Equal(indice, File.ReadAllBytes(Local(".ps3backup.json")));
+        Assert.Equal("bom!", File.ReadAllText(Path.Combine(Assert.Single(Historico("JOGO").Versoes), "dados")));
+        Assert.Empty(_raiz.GetDirectories("*.tmp", SearchOption.AllDirectories));
+    }
+
     [Fact]
     public async Task NaoDuplicaDownloadsQuandoSoMudaAOrdemDaListagem()
     {
@@ -130,7 +169,9 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
             _ => null
         });
         Assert.Equal((2, 1), (resumo.VersoesSalvas, resumo.Falhas));
-        Assert.Contains(Jogo, resumo.CriarAviso(true)!.Value.Texto);
+        using var destaques = new StringWriter();
+        resumo.ExibirDestaques(destaques);
+        Assert.Contains(Jogo, destaques.ToString());
         Assert.Single(Historico("JOGO").Versoes);
         Assert.Single(Historico("NOVO").Versoes);
     }
@@ -153,6 +194,26 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         Assert.Equal(2, _pedidos.Count(r => r == Save));
         Assert.Equal(3, _pedidos.Count(r => r == Novo));
         Assert.Single(_pedidos, r => r == Novo + "dados");
+    }
+
+    [Fact]
+    public async Task NaoDuplicaArquivoDaPastaPaiDentroDeSubpasta()
+    {
+        const string sub = Jogo + "sub/";
+        var resumo = await ExecutarAsync(rota => rota switch
+        {
+            Save => Lista(Pasta("JOGO")),
+            Jogo => Lista(Sfo + Arquivo("dados") + Pasta("sub")),
+            sub => Lista(Arquivo("../dados") + Arquivo("real")),
+            Jogo + "dados" or sub + "real" => new StringContent("bom!"),
+            _ => null
+        });
+        Assert.Equal(0, resumo.Falhas);
+        Assert.Single(_pedidos, p => p == Jogo + "dados");
+        var versao = Assert.Single(Historico("JOGO").Versoes);
+        Assert.True(File.Exists(Path.Combine(versao, "dados")));
+        Assert.True(File.Exists(Path.Combine(versao, "sub", "real")));
+        Assert.False(File.Exists(Path.Combine(versao, "sub", "dados")));
     }
 
     [Fact]
@@ -249,7 +310,7 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         Assert.Contains("[Conferência] [REJEITADA]", detalhes);
         Assert.Contains("antes do download", detalhes);
         Assert.Contains("Histórico preservado", detalhes);
-        Assert.Contains(Path.Combine("ABC", "JOGO"), resumo.CriarAviso(true)!.Value.Texto);
+        Assert.Contains(Path.Combine("ABC", "JOGO"), detalhes);
         Assert.Single(Historico("JOGO").Versoes);
         Assert.Equal(2, _pedidos.Count(r => r == Save));
         Assert.Single(_pedidos, r => r == Jogo + "dados");
@@ -298,7 +359,8 @@ public sealed class AlteracoesDuranteBackupTests : IDisposable
         var log = new StringWriter();
         using var registro = new RegistroBackup(log);
         var resumo = await ExecutarAsync(Responder);
-        Assert.Null(resumo.CriarAviso(true));
+        resumo.ExibirDestaques();
+        Assert.DoesNotContain("[DESTAQUES]", log.ToString());
         Assert.Equal(0, resumo.Arquivos);
         Assert.Equal(4, resumo.Inalterados);
         Assert.Equal(10, _pedidos.Count);

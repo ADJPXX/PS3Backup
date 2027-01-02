@@ -9,6 +9,7 @@ internal sealed record ItemWebMan(Uri Url, string Nome, bool Pasta,
 
 internal static class WebManParser
 {
+    private static readonly string[] FormatosData = ["d-MMM-yyyy HH:mm", "d-MMM-yyyy HH:mm:ss"];
     private static readonly HashSet<string> Comandos = new(StringComparer.OrdinalIgnoreCase)
     {
         "copy.ps3", "mount.ps3", "stat.ps3", "edit.ps3", "delete.ps3", "cut.ps3", "cpy.ps3",
@@ -43,7 +44,8 @@ internal static class WebManParser
             && (baseHref == null || LerHref(baseHref).Length == 0 || baseUri != urlAtual))
             throw new InvalidDataException("Não foi possível confirmar o webMAN neste endereço.");
 
-        var colunas = tabela.SelectNodes("./tr/td[1] | ./tbody/tr/td[1]");
+        // td[1] também selecionaria a segunda coluna de uma linha iniciada com th.
+        var colunas = tabela.SelectNodes("./tr/*[1][self::td] | ./tbody/tr/*[1][self::td]");
         if (colunas == null)
             yield break;
 
@@ -89,19 +91,21 @@ internal static class WebManParser
         if (celula == null)
             return null;
 
-        var titulo = celula.SelectSingleNode(".//*[@title]")?.GetAttributeValue("title", "");
-        var texto = celula.SelectSingleNode("./*[1]")?.InnerText ?? celula.InnerText;
-        foreach (var valor in new[] { titulo, texto, celula.InnerText })
-        {
-            if (string.IsNullOrWhiteSpace(valor))
-                continue;
-            var resultado = Regex.Match(HtmlEntity.DeEntitize(valor), @"^\s*([0-9]+(?:[,.][0-9]{3})*)\s+(?:b|bytes)\b",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (resultado.Success && long.TryParse(resultado.Groups[1].Value.Replace(",", "").Replace(".", ""),
-                    NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
-                return bytes;
-        }
-        return null;
+        return ExtrairBytes(celula.GetAttributeValue("title", "")) ??
+               ExtrairBytes(celula.SelectSingleNode(".//*[@title]")?.GetAttributeValue("title", "")) ??
+               ExtrairBytes(celula.SelectSingleNode("./*[1]")?.InnerText) ??
+               ExtrairBytes(celula.InnerText);
+    }
+
+    private static long? ExtrairBytes(string? valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor))
+            return null;
+
+        var resultado = Regex.Match(HtmlEntity.DeEntitize(valor), @"^\s*([0-9]+(?:[,.][0-9]{3})*)\s+(?:b|bytes)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return resultado.Success && long.TryParse(resultado.Groups[1].Value.Replace(",", "").Replace(".", ""),
+            NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) ? bytes : null;
     }
 
     private static DateTime? LerData(HtmlNode linha)
@@ -110,8 +114,7 @@ internal static class WebManParser
         if (string.IsNullOrWhiteSpace(texto))
             return null;
         return DateTime.TryParseExact(HtmlEntity.DeEntitize(texto).Replace('\u00a0', ' ').Trim(),
-            ["d-MMM-yyyy HH:mm", "d-MMM-yyyy HH:mm:ss"],
-            CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var data) ? data : null;
+            FormatosData, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var data) ? data : null;
     }
 
     private static string LerHref(HtmlNode link) =>
